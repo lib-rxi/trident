@@ -75,7 +75,9 @@ export default function App() {
   const [activeId, setActiveId] = usePersisted<string>('trident.active', () => '');
   const [sessions, setSessions] = usePersisted<Session[]>('trident.sessions', () => []);
   const [settings, setSettings] = usePersisted<Settings>('trident.settings', () => DEFAULT_SETTINGS);
-  const [nav, setNav] = usePersisted<'requests' | 'sessions'>('trident.nav', () => 'requests');
+  const [query, setQuery] = useState('');
+  const [openReq, setOpenReq] = useState(true);
+  const [openSess, setOpenSess] = useState(true);
   const [view, setView] = useState<View>({ kind: 'request' });
   const [tab, setTab] = useState<ReqTab>('params');
   const [resTab, setResTab] = useState<'response' | 'fuzz'>('fuzz');
@@ -246,7 +248,7 @@ export default function App() {
   const addSession = () => {
     const s = newSession(`user ${sessions.length + 1}`, 'bearer', sessions.length);
     setSessions([...sessions, s]);
-    setNav('sessions');
+    setOpenSess(true);
     setView({ kind: 'session', id: s.id });
   };
   const editingSession = view.kind === 'session' ? sessions.find((s) => s.id === view.id) : undefined;
@@ -255,118 +257,134 @@ export default function App() {
     <SessionsCtx.Provider value={{ sessions, update: updateSession }}>
       <div className="app">
         <div className="glow" />
-        {/* ------------------------------------------------ rail */}
-        <nav className="rail">
-          <div className="logo" title="Trident">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-              <path d="M12 4v16M6 4v4a6 6 0 0 0 12 0V4" />
-            </svg>
+        {/* ------------------------------------------------ sidebar */}
+        <aside className="sidebar">
+          <div className="team">
+            <div className="team-logo">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+                <path d="M12 4v16M6 4v4a6 6 0 0 0 12 0V4" />
+              </svg>
+            </div>
+            <div className="team-text">
+              <small>Workspace</small>
+              <strong>Trident</strong>
+            </div>
           </div>
-          <button className={`rail-btn ${nav === 'requests' ? 'on' : ''}`} onClick={() => setNav('requests')} title="Requests">
-            <Icon name="requests" size={18} />
-          </button>
-          <button className={`rail-btn ${nav === 'sessions' ? 'on' : ''}`} onClick={() => setNav('sessions')} title="Sessions">
-            <Icon name="sessions" size={18} />
-            {sessions.length > 0 && <span className="rail-count">{sessions.length}</span>}
-          </button>
-          <span className="grow" />
-          <button className="rail-btn" onClick={() => setShowSettings(true)} title="Settings (⌘,)">
-            <Icon name="settings" size={18} />
-          </button>
-        </nav>
 
-        {/* ------------------------------------------------ drawer */}
-        <aside className="drawer">
-          {nav === 'requests' ? (
-            <>
-              <div className="drawer-head">
-                <span>Requests</span>
-                <div className="row">
-                  <button className="icon-btn" title="New REST request" onClick={() => addDoc(newDoc())}>
-                    <Icon name="plus" size={15} />
-                  </button>
-                </div>
+          <label className="search">
+            <Icon name="search" size={17} />
+            <input placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} spellCheck={false} />
+          </label>
+
+          <nav className="nav">
+            <button className={view.kind === 'request' ? 'on' : ''} onClick={() => setView({ kind: 'request' })}>
+              <Icon name="requests" size={18} /> Requests
+            </button>
+            <button
+              className={view.kind === 'session' ? 'on' : ''}
+              onClick={() => (sessions.length ? setView({ kind: 'session', id: sessions[0].id }) : addSession())}
+            >
+              <Icon name="sessions" size={18} /> Sessions
+              {sessions.length > 0 && <span className="nav-count">{sessions.length}</span>}
+            </button>
+            <button onClick={() => setShowSettings(true)}>
+              <Icon name="settings" size={18} /> Settings
+            </button>
+          </nav>
+
+          <div className="side-scroll">
+            <div className="section">
+              <div className="section-head">
+                <button className="section-toggle" onClick={() => setOpenReq(!openReq)}>
+                  <Icon name={openReq ? 'chevdown' : 'chevron'} size={14} /> Requests
+                </button>
+                <button className="icon-btn" title="New REST request" onClick={() => addDoc(newDoc())}>
+                  <Icon name="plus" size={15} />
+                </button>
+                <button className="icon-btn" title="New GraphQL request" onClick={() => addDoc(graphqlStarter())}>
+                  <span className="gql-mini">GQL</span>
+                </button>
               </div>
-              <div className="quick-new">
-                <button onClick={() => addDoc(newDoc())}>REST</button>
-                <button onClick={() => addDoc(graphqlStarter())}>GraphQL</button>
-              </div>
-              <ul className="list">
-                {docs.map((d) => (
-                  <li
-                    key={d.id}
-                    className={d.id === doc.id && view.kind === 'request' ? 'on' : ''}
-                    onClick={() => (setActiveId(d.id), setView({ kind: 'request' }))}
-                  >
-                    <span className={`verb v-${d.bodyKind === 'graphql' ? 'GQL' : d.method}`}>{d.bodyKind === 'graphql' ? 'GQL' : d.method.slice(0, 3)}</span>
-                    <div className="li-text">
-                      <input value={d.name} spellCheck={false} onChange={(e) => setDocs(docs.map((x) => (x.id === d.id ? { ...x, name: e.target.value } : x)))} />
-                      <small>{d.url.replace(/^https?:\/\//, '')}</small>
-                    </div>
-                    <span className="li-actions">
-                      <button className="icon-btn" title="Duplicate" onClick={(e) => (e.stopPropagation(), addDoc({ ...structuredClone(d), id: uid(), name: d.name + ' copy' }))}>
-                        <Icon name="copy" size={13} />
-                      </button>
-                      <button
-                        className="icon-btn"
-                        title="Delete"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (docs.length > 1 && confirm(`Delete "${d.name}"?`)) setDocs(docs.filter((x) => x.id !== d.id));
-                        }}
+              {openReq && (
+                <ul className="tree">
+                  {docs
+                    .filter((d) => !query || d.name.toLowerCase().includes(query.toLowerCase()) || d.url.toLowerCase().includes(query.toLowerCase()))
+                    .map((d) => (
+                      <li
+                        key={d.id}
+                        className={d.id === doc.id && view.kind === 'request' ? 'on' : ''}
+                        onClick={() => (setActiveId(d.id), setView({ kind: 'request' }))}
                       >
-                        <Icon name="trash" size={13} />
-                      </button>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : (
-            <>
-              <div className="drawer-head">
-                <span>Sessions</span>
+                        <span className={`verb v-${d.bodyKind === 'graphql' ? 'GQL' : d.method}`}>{d.bodyKind === 'graphql' ? 'GQL' : d.method}</span>
+                        <span className="tree-name">{d.name}</span>
+                        <span className="li-actions">
+                          <button className="icon-btn" title="Duplicate" onClick={(e) => (e.stopPropagation(), addDoc({ ...structuredClone(d), id: uid(), name: d.name + ' copy' }))}>
+                            <Icon name="copy" size={13} />
+                          </button>
+                          <button
+                            className="icon-btn"
+                            title="Delete"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (docs.length > 1 && confirm(`Delete "${d.name}"?`)) setDocs(docs.filter((x) => x.id !== d.id));
+                            }}
+                          >
+                            <Icon name="trash" size={13} />
+                          </button>
+                        </span>
+                      </li>
+                    ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="section">
+              <div className="section-head">
+                <button className="section-toggle" onClick={() => setOpenSess(!openSess)}>
+                  <Icon name={openSess ? 'chevdown' : 'chevron'} size={14} /> Sessions
+                </button>
                 <button className="icon-btn" title="New session" onClick={addSession}>
                   <Icon name="plus" size={15} />
                 </button>
               </div>
-              {sessions.length === 0 ? (
-                <div className="drawer-empty">
-                  <Icon name="shield" size={28} />
-                  <p>Sessions are identities — a token, cookies or an API key — that requests are sent as.</p>
-                  <p>Add an admin and a normal user, then fuzz as both to find access-control bugs.</p>
-                  <button className="primary" onClick={addSession}>
-                    <Icon name="plus" size={14} /> New session
-                  </button>
-                </div>
-              ) : (
-                <ul className="list">
-                  {sessions.map((s) => (
-                    <li key={s.id} className={view.kind === 'session' && view.id === s.id ? 'on' : ''} onClick={() => setView({ kind: 'session', id: s.id })}>
-                      <span className="avatar" style={{ ['--c' as string]: s.color }}>
-                        {s.name.slice(0, 1).toUpperCase()}
-                      </span>
-                      <div className="li-text">
-                        <span className="li-name">{s.name}</span>
-                        <small>{sessionSummary(s)}</small>
-                      </div>
+              {openSess && (
+                <ul className="tree">
+                  {sessions.length === 0 && (
+                    <li className="tree-empty" onClick={addSession}>
+                      <Icon name="plus" size={14} /> Add a token or cookie
                     </li>
-                  ))}
+                  )}
+                  {sessions
+                    .filter((s) => !query || s.name.toLowerCase().includes(query.toLowerCase()))
+                    .map((s) => (
+                      <li key={s.id} className={view.kind === 'session' && view.id === s.id ? 'on' : ''} onClick={() => setView({ kind: 'session', id: s.id })}>
+                        <span className="sdot lg" style={{ background: s.color }} />
+                        <span className="tree-name">{s.name}</span>
+                        <span className="tree-meta">{s.kind}</span>
+                      </li>
+                    ))}
                 </ul>
               )}
-            </>
-          )}
-          <div className="drawer-foot">
+            </div>
+          </div>
+
+          <div className="side-foot">
             <span className="pulse-dot" />
             {allSettings.concurrency}× parallel · {allSettings.delayMs} ms gap{allSettings.jitterMs ? ` ±${allSettings.jitterMs}` : ''}
             {allSettings.proxy && ' · proxy'}
           </div>
         </aside>
-
         {/* ------------------------------------------------ main */}
         <main>
           {view.kind === 'session' && editingSession ? (
             <div className="session-page">
+              <div className="crumbs">
+                <Icon name="home" size={16} />
+                <Icon name="chevron" size={13} />
+                <span>Sessions</span>
+                <Icon name="chevron" size={13} />
+                <span className="crumb-on">{editingSession.name}</span>
+              </div>
               <SessionEditor
                 s={editingSession}
                 onChange={updateSession}
@@ -379,22 +397,27 @@ export default function App() {
             </div>
           ) : (
             <>
-              <header className="topbar">
+              <header className="page-head">
                 <div className="crumbs">
-                  <span className="muted">Requests</span>
-                  <Icon name="chevron" size={12} />
-                  <span>{doc.name}</span>
+                  <Icon name="home" size={16} />
+                  <Icon name="chevron" size={13} />
+                  <span>Requests</span>
+                  <Icon name="chevron" size={13} />
+                  <span className="crumb-on">{doc.bodyKind === 'graphql' ? 'GraphQL' : 'REST'}</span>
                 </div>
-                <div className="session-select" style={{ ['--c' as string]: activeSession?.color ?? '#52525b' }}>
-                  <Icon name="user" size={14} />
-                  <select value={doc.sessionId ?? ''} onChange={(e) => setDoc({ ...doc, sessionId: e.target.value || null })}>
-                    <option value="">No session</option>
-                    {sessions.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
+                <div className="title-row">
+                  <input className="page-title" value={doc.name} spellCheck={false} onChange={(e) => setDoc({ ...doc, name: e.target.value })} />
+                  <div className="session-select" style={{ ['--c' as string]: activeSession?.color ?? '#6b6f76' }}>
+                    <span className="sdot" style={{ background: 'var(--c)' }} />
+                    <select value={doc.sessionId ?? ''} onChange={(e) => setDoc({ ...doc, sessionId: e.target.value || null })}>
+                      <option value="">No session</option>
+                      {sessions.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </header>
 

@@ -16,6 +16,9 @@ const PATHS: Record<string, string> = {
   shield: 'M12 3 5 6v6c0 4 3 7.5 7 9 4-1.5 7-5 7-9V6z',
   download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
   chevron: 'm9 6 6 6-6 6',
+  search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM20 20l-4-4',
+  home: 'M4 10.5 12 4l8 6.5V20H4zM10 20v-5h4v5',
+  chevdown: 'm6 9 6 6 6-6',
   user: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21a8 8 0 0 1 16 0',
 };
 
