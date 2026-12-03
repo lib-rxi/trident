@@ -1,0 +1,424 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import type { GraphQLSchema } from 'graphql';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CodeEditor } from './components/CodeEditor';
+import { FuzzPanel } from './components/FuzzPanel';
+import { GraphqlPanel } from './components/GraphqlPanel';
+import { KVTable } from './components/KVTable';
+import { Results, ResponseView, type RunState } from './components/Results';
+import { SettingsModal } from './components/SettingsModal';
+import { introspectionBody, schemaFromResponse } from './graphql';
+import { autoHeaders, UA_PRESETS } from './headers';
+import { getActiveField } from './markable';
+import { buildTemplate, emptyMarker, nextMarkerName, parseValues, totalRequests, usedMarkers } from './request';
+import { DEFAULT_SETTINGS, METHODS, newDoc, uid, type BodyKind, type FuzzDone, type FuzzResult, type Method, type ReqDoc, type Settings } from './types';
+
+function usePersisted<T>(key: string, init: () => T): [T, (v: T | ((p: T) => T)) => void] {
+  const [v, setV] = useState<T>(() => {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw) return JSON.parse(raw) as T;
+    } catch {
+      /* storage unavailable */
+    }
+    return init();
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, JSON.stringify(v));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [key, v]);
+  return [v, setV];
+}
+
+const COMMON_HEADERS = ['Authorization', 'Cookie', 'X-Api-Key', 'X-Forwarded-For', 'X-Real-IP', 'X-Requested-With', 'Origin', 'Referer', 'Accept', 'Content-Type', 'User-Agent', 'If-None-Match', 'X-CSRF-Token'];
+const BODY_KINDS: { id: BodyKind; label: string }[] = [
+  { id: 'none', label: 'None' },
+  { id: 'json', label: 'JSON' },
+  { id: 'graphql', label: 'GraphQL' },
+  { id: 'form', label: 'Form' },
+  { id: 'xml', label: 'XML' },
+  { id: 'text', label: 'Text' },
+];
+
+type ReqTab = 'params' | 'headers' | 'body' | 'fuzz';
+
+function graphqlStarter(): ReqDoc {
+  return {
+    ...newDoc('GraphQL example'),
+    method: 'POST',
+    url: 'https://countries.trevorblades.com/graphql',
+    bodyKind: 'graphql',
+    gql: {
+      query: 'query Country($code: ID!) {\n  country(code: $code) {\n    name\n    capital\n    currency\n  }\n}\n',
+      variables: '{\n  "code": "§code§"\n}',
+      operationName: 'Country',
+    },
+    markers: { code: { values: 'US\nIN\nGB\nJP\nXX\n\'\n', default: 'US', encoding: 'auto' } },
+  };
+}
+
+export default function App() {
+  const [docs, setDocs] = usePersisted<ReqDoc[]>('trident.docs', () => [newDoc('REST example'), graphqlStarter()]);
+  const [activeId, setActiveId] = usePersisted<string>('trident.active', () => '');
+  const [settings, setSettings] = usePersisted<Settings>('trident.settings', () => DEFAULT_SETTINGS);
+  const [tab, setTab] = useState<ReqTab>('params');
+  const [resTab, setResTab] = useState<'response' | 'fuzz'>('fuzz');
+  const [showSettings, setShowSettings] = useState(false);
+  const [single, setSingle] = useState<FuzzResult | null>(null);
+  const [sending, setSending] = useState(false);
+  const [run, setRun] = useState<RunState | null>(null);
+  const [results, setResults] = useState<FuzzResult[]>([]);
+  const [schemas, setSchemas] = useState<Record<string, GraphQLSchema>>({});
+  const [schemaErr, setSchemaErr] = useState<string | null>(null);
+  const [schemaLoading, setSchemaLoading] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [, tick] = useState(0);
+
+  const doc = docs.find((d) => d.id === activeId) ?? docs[0];
+  const setDoc = useCallback((d: ReqDoc) => setDocs((all) => all.map((x) => (x.id === d.id ? d : x))), [setDocs]);
+  const allSettings = { ...DEFAULT_SETTINGS, ...settings };
+
+  // --- fuzz event stream (batched into animation frames) ---
+  const runIdRef = useRef<string | null>(null);
+  const buffer = useRef<FuzzResult[]>([]);
+  useEffect(() => {
+    let raf = 0;
+    const flush = () => {
+      raf = 0;
+      const batch = buffer.current;
+      buffer.current = [];
+      if (batch.length) setResults((r) => r.concat(batch));
+    };
+    const un1 = listen<FuzzResult>('fuzz://result', (e) => {
+      if (e.payload.runId !== runIdRef.current) return;
+      buffer.current.push(e.payload);
+      if (!raf) raf = requestAnimationFrame(flush);
+    });
+    const un2 = listen<FuzzDone>('fuzz://done', (e) => {
+      if (e.payload.runId !== runIdRef.current) return;
+      flush();
+      setRun((r) => (r ? { ...r, finishedAt: Date.now(), cancelled: e.payload.cancelled, error: e.payload.error } : r));
+    });
+    return () => {
+      un1.then((f) => f());
+      un2.then((f) => f());
+    };
+  }, []);
+  // Re-render once a second while running so elapsed time and req/s stay live.
+  useEffect(() => {
+    if (!run || run.finishedAt) return;
+    const t = setInterval(() => tick((n) => n + 1), 500);
+    return () => clearInterval(t);
+  }, [run]);
+
+  const flash = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3500);
+  };
+
+  const job = (d: ReqDoc, runId: string, s: Settings = allSettings) => {
+    const names = usedMarkers(d);
+    return {
+      runId,
+      request: buildTemplate(d),
+      markers: names.map((n) => {
+        const m = d.markers[n] ?? emptyMarker();
+        return { name: n, default: m.default, values: parseValues(m.values), encoding: m.encoding };
+      }),
+      mode: d.mode,
+      settings: s,
+    };
+  };
+
+  const sendOnce = async () => {
+    setSending(true);
+    setResTab('response');
+    try {
+      setSingle(await invoke<FuzzResult>('send_once', { job: job(doc, 'single') }));
+    } catch (e) {
+      flash(String(e));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const startFuzz = async () => {
+    const runId = uid();
+    try {
+      runIdRef.current = runId;
+      buffer.current = [];
+      setResults([]);
+      setResTab('fuzz');
+      const total = await invoke<number>('start_fuzz', { job: job(doc, runId) });
+      setRun({ runId, total, startedAt: Date.now(), finishedAt: null, cancelled: false, error: null });
+    } catch (e) {
+      runIdRef.current = null;
+      flash(String(e));
+      setTab('fuzz');
+    }
+  };
+  const stopFuzz = () => invoke('stop_fuzz');
+
+  const fetchSchema = async () => {
+    setSchemaLoading(true);
+    setSchemaErr(null);
+    try {
+      const introspect: ReqDoc = { ...doc, method: 'POST', bodyKind: 'json', body: introspectionBody() };
+      const r = await invoke<FuzzResult>('send_once', { job: job(introspect, 'schema', { ...allSettings, bodyPreviewBytes: 64 * 1024 * 1024 }) });
+      if (r.error) throw new Error(r.error);
+      setSchemas((s) => ({ ...s, [doc.id]: schemaFromResponse(r.body) }));
+    } catch (e) {
+      setSchemaErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSchemaLoading(false);
+    }
+  };
+
+  const markSelection = useCallback(() => {
+    const f = getActiveField();
+    if (!f) return flash('Click into the URL, a param, a header or the body first, then select the part to fuzz.');
+    const sel = f.getSel();
+    const name = nextMarkerName([...Object.keys(doc.markers), ...usedMarkers(doc)]);
+    setDoc({ ...doc, markers: { ...doc.markers, [name]: emptyMarker(sel.text) } });
+    f.replace(sel.from, sel.to, `§${name}§`);
+    f.focus();
+  }, [doc, setDoc]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        markSelection();
+      } else if (mod && e.key === 'Enter') {
+        e.preventDefault();
+        if (e.shiftKey) startFuzz();
+        else sendOnce();
+      } else if (mod && e.key === ',') {
+        e.preventDefault();
+        setShowSettings(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const total = useMemo(() => totalRequests(doc, allSettings.maxRequests), [doc, allSettings.maxRequests]);
+  const markerCount = usedMarkers(doc).length;
+  const running = !!run && run.finishedAt == null;
+  const auto = autoHeaders(doc);
+  const overridden = new Set(doc.headers.filter((h) => h.enabled).map((h) => h.key.trim().toLowerCase()));
+
+  const addDoc = (d: ReqDoc) => {
+    setDocs([...docs, d]);
+    setActiveId(d.id);
+  };
+
+  return (
+    <div className="app">
+      <aside className="sidebar">
+        <div className="brand">
+          <span className="logo">Ψ</span> Trident
+        </div>
+        <div className="side-actions">
+          <button className="small" onClick={() => addDoc(newDoc())}>+ REST</button>
+          <button className="small" onClick={() => addDoc(graphqlStarter())}>+ GraphQL</button>
+        </div>
+        <ul className="doc-list">
+          {docs.map((d) => (
+            <li key={d.id} className={d.id === doc.id ? 'on' : ''} onClick={() => setActiveId(d.id)}>
+              <span className={`m m-${d.bodyKind === 'graphql' ? 'GQL' : d.method}`}>{d.bodyKind === 'graphql' ? 'GQL' : d.method}</span>
+              <input
+                value={d.name}
+                onChange={(e) => setDocs(docs.map((x) => (x.id === d.id ? { ...x, name: e.target.value } : x)))}
+                spellCheck={false}
+              />
+              <span className="doc-actions">
+                <button className="icon ghost" title="Duplicate" onClick={(e) => (e.stopPropagation(), addDoc({ ...structuredClone(d), id: uid(), name: d.name + ' copy' }))}>⧉</button>
+                <button
+                  className="icon ghost"
+                  title="Delete"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (docs.length > 1 && confirm(`Delete "${d.name}"?`)) setDocs(docs.filter((x) => x.id !== d.id));
+                  }}
+                >
+                  ×
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+        <div className="side-foot">
+          <button className="ghost" onClick={() => setShowSettings(true)}>⚙ Settings</button>
+          <div className="muted small">
+            {allSettings.concurrency}× · {allSettings.delayMs} ms gap{allSettings.jitterMs ? ` ±${allSettings.jitterMs}` : ''}
+            {allSettings.proxy && ' · proxy'}
+          </div>
+        </div>
+      </aside>
+
+      <main>
+        <div className="urlbar">
+          <select className={`method m-${doc.method}`} value={doc.method} onChange={(e) => setDoc({ ...doc, method: e.target.value as Method })}>
+            {METHODS.map((m) => (
+              <option key={m}>{m}</option>
+            ))}
+          </select>
+          <div className="url">
+            <CodeEditor single value={doc.url} onChange={(url) => setDoc({ ...doc, url })} onEnter={sendOnce} placeholder="https://api.example.com/users/§id§" />
+          </div>
+          <button className="mark" title="Wrap the selected text in a fuzz variable (⌘/Ctrl ⇧ M)" onMouseDown={(e) => e.preventDefault()} onClick={markSelection}>
+            Mark §
+          </button>
+          <button onClick={sendOnce} disabled={sending} title="Send once with default values (⌘/Ctrl ↵)">
+            {sending ? 'Sending…' : 'Send'}
+          </button>
+          {running ? (
+            <button className="danger" onClick={stopFuzz}>■ Stop</button>
+          ) : (
+            <button className="primary" onClick={startFuzz} disabled={markerCount === 0 || total === 0} title="Start fuzzing (⌘/Ctrl ⇧ ↵)">
+              ▶ Fuzz {markerCount > 0 && <span className="badge">{total.toLocaleString()}</span>}
+            </button>
+          )}
+        </div>
+
+        <div className="split">
+          <section className="req-pane">
+            <nav className="tabs">
+              {(['params', 'headers', 'body', 'fuzz'] as ReqTab[]).map((t) => (
+                <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
+                  {t === 'body' && doc.bodyKind === 'graphql' ? 'GraphQL' : t[0].toUpperCase() + t.slice(1)}
+                  {t === 'params' && doc.params.filter((p) => p.enabled && p.key).length > 0 && <sup>{doc.params.filter((p) => p.enabled && p.key).length}</sup>}
+                  {t === 'headers' && <sup>{doc.headers.filter((h) => h.enabled && h.key).length + auto.filter((a) => !overridden.has(a.key.toLowerCase())).length}</sup>}
+                  {t === 'fuzz' && markerCount > 0 && <sup className="hot">{markerCount}</sup>}
+                </button>
+              ))}
+            </nav>
+
+            <div className="tab-body">
+              {tab === 'params' && (
+                <>
+                  <p className="muted small">Appended to the URL. Values are URL-encoded; §markers§ are encoded per payload.</p>
+                  <KVTable rows={doc.params} onChange={(params) => setDoc({ ...doc, params })} />
+                </>
+              )}
+
+              {tab === 'headers' && (
+                <>
+                  <KVTable rows={doc.headers} onChange={(headers) => setDoc({ ...doc, headers })} keyPlaceholder="Header" suggestions={COMMON_HEADERS} />
+                  <div className="auto-box">
+                    <div className="auto-head">
+                      <label>
+                        <input type="checkbox" checked={doc.auto.enabled} onChange={(e) => setDoc({ ...doc, auto: { ...doc.auto, enabled: e.target.checked } })} />
+                        <strong>Auto headers</strong> <span className="muted small">— look like legitimate client traffic</span>
+                      </label>
+                    </div>
+                    {doc.auto.enabled && (
+                      <>
+                        <div className="row gap wrap">
+                          <label className="small muted">
+                            Client
+                            <select value={doc.auto.uaPreset} onChange={(e) => setDoc({ ...doc, auto: { ...doc.auto, uaPreset: e.target.value } })}>
+                              {Object.entries(UA_PRESETS).map(([k, p]) => (
+                                <option key={k} value={k}>{p.label}</option>
+                              ))}
+                            </select>
+                          </label>
+                          {doc.auto.uaPreset === 'custom' && (
+                            <input className="grow" placeholder="Custom User-Agent" value={doc.auto.customUa} onChange={(e) => setDoc({ ...doc, auto: { ...doc.auto, customUa: e.target.value } })} />
+                          )}
+                          <label className="small">
+                            <input type="checkbox" checked={doc.auto.browserLike} onChange={(e) => setDoc({ ...doc, auto: { ...doc.auto, browserLike: e.target.checked } })} /> Browser fetch
+                            headers (Origin, Referer, sec-ch-ua, sec-fetch-*)
+                          </label>
+                        </div>
+                        <div className="auto-list">
+                          {auto.map((h) => (
+                            <div key={h.key} className={overridden.has(h.key.toLowerCase()) ? 'struck' : ''} title={overridden.has(h.key.toLowerCase()) ? 'Overridden by your header above' : h.why}>
+                              <span>{h.key}</span>
+                              <code>{h.value}</code>
+                              <em>{overridden.has(h.key.toLowerCase()) ? 'overridden' : h.why}</em>
+                            </div>
+                          ))}
+                          <div className="dim">
+                            <span>Content-Length</span>
+                            <code>computed per request</code>
+                            <em>auto</em>
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {tab === 'body' && (
+                <div className="body-tab">
+                  <div className="seg">
+                    {BODY_KINDS.map((k) => (
+                      <button
+                        key={k.id}
+                        className={doc.bodyKind === k.id ? 'on' : ''}
+                        onClick={() => setDoc({ ...doc, bodyKind: k.id, method: k.id !== 'none' && doc.method === 'GET' ? 'POST' : doc.method })}
+                      >
+                        {k.label}
+                      </button>
+                    ))}
+                  </div>
+                  {doc.bodyKind === 'none' && <p className="muted small">No request body.</p>}
+                  {(doc.bodyKind === 'json' || doc.bodyKind === 'xml' || doc.bodyKind === 'text') && (
+                    <div className="editor-box grow">
+                      <CodeEditor value={doc.body} lang={doc.bodyKind === 'json' ? 'json' : 'text'} height="100%" onChange={(body) => setDoc({ ...doc, body })} />
+                    </div>
+                  )}
+                  {doc.bodyKind === 'form' && <KVTable rows={doc.form} onChange={(form) => setDoc({ ...doc, form })} keyPlaceholder="field" />}
+                  {doc.bodyKind === 'graphql' && (
+                    <GraphqlPanel
+                      gql={doc.gql}
+                      onChange={(gql) => setDoc({ ...doc, gql })}
+                      schema={schemas[doc.id] ?? null}
+                      schemaError={schemaErr}
+                      loading={schemaLoading}
+                      onFetchSchema={fetchSchema}
+                    />
+                  )}
+                </div>
+              )}
+
+              {tab === 'fuzz' && <FuzzPanel doc={doc} onChange={setDoc} total={total} />}
+            </div>
+          </section>
+
+          <section className="res-pane">
+            <nav className="tabs">
+              <button className={resTab === 'response' ? 'on' : ''} onClick={() => setResTab('response')}>Response</button>
+              <button className={resTab === 'fuzz' ? 'on' : ''} onClick={() => setResTab('fuzz')}>
+                Fuzz results {run && <sup className={running ? 'hot' : ''}>{results.length}</sup>}
+              </button>
+            </nav>
+            <div className="tab-body flush">
+              {resTab === 'response' &&
+                (single ? (
+                  <ResponseView r={single} />
+                ) : (
+                  <div className="empty-hint">
+                    <div className="big">↵</div>
+                    <p>Press <kbd>Send</kbd> to send the request once with each variable’s default value.</p>
+                  </div>
+                ))}
+              {resTab === 'fuzz' && <Results run={run} results={results} onStop={stopFuzz} />}
+            </div>
+          </section>
+        </div>
+      </main>
+
+      {showSettings && <SettingsModal settings={allSettings} onChange={setSettings} onClose={() => setShowSettings(false)} />}
+      {toast && <div className="toast" onClick={() => setToast(null)}>{toast}</div>}
+    </div>
+  );
+}
