@@ -258,12 +258,21 @@ main {
 .cm-var * { color: var(--cyan) !important; }
 
 /* ---------------------------------------------------------------- graphql */
-.gql { display: grid; grid-template-columns: 1fr 250px; gap: 12px; flex: 1; min-height: 0; }
-.gql-editors { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
-.pane-label { font-size: 11px; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.08em; display: flex; align-items: center; gap: 8px; }
-.op-name { margin-left: auto; text-transform: none; letter-spacing: 0; font-size: 12px; padding: 3px 8px; width: 200px; font-weight: 400; }
-.schema { display: flex; flex-direction: column; gap: 8px; min-height: 0; border-left: 1px solid var(--border); padding-left: 12px; }
-.schema-head { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.gql { display: flex; flex: 1; min-height: 0; position: relative; }
+.gql-editors { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1; min-width: 0; }
+.pane-label { font-size: 12px; font-weight: 600; color: var(--text-2); display: flex; align-items: center; gap: 8px; }
+.op-name { margin-left: auto; font-size: 12px; padding: 5px 9px; width: 190px; font-weight: 400; }
+.schema-btn { font-size: 12.5px; padding: 5px 10px; background: var(--raised); border-color: var(--border-2); color: var(--text-2); }
+.schema-btn.on { color: var(--text); border-color: #4a4c53; background: var(--hover); }
+.schema {
+  position: absolute; top: 36px; right: 0; bottom: 0; width: 300px; z-index: 4;
+  display: flex; flex-direction: column; gap: 10px; padding: 12px;
+  background: var(--raised); border: 1px solid var(--border-2); border-radius: 12px;
+  box-shadow: -18px 0 40px -12px rgba(0, 0, 0, 0.6);
+  animation: slidein 0.16s ease;
+}
+@keyframes slidein { from { opacity: 0; transform: translateX(12px); } }
+.schema-head { display: flex; gap: 6px; align-items: center; }
 .schema p { margin: 0; color: var(--text-3); }
 .field-list { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; }
 .field-list li { padding: 6px 8px; border-radius: 7px; cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; }

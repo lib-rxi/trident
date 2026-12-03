@@ -1,5 +1,6 @@
 import { printSchema, type GraphQLSchema } from 'graphql';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { Icon } from './Icon';
 import { generateOperation, rootFields, type OpKind } from '../graphql';
 import type { GqlBody } from '../types';
 import { CodeEditor } from './CodeEditor';
@@ -18,6 +19,12 @@ export function GraphqlPanel({ gql, onChange, schema, schemaError, loading, onFe
   const [filter, setFilter] = useState('');
   const [depth, setDepth] = useState(2);
   const [view, setView] = useState<'fields' | 'sdl'>('fields');
+  const [open, setOpen] = useState(false);
+  // Open the explorer once a fetch finishes (or fails) so the result is visible.
+  useEffect(() => {
+    if (schema || schemaError) setOpen(true);
+  }, [schema, schemaError]);
+  const fieldCount = useMemo(() => (schema ? rootFields(schema, 'query').length + rootFields(schema, 'mutation').length : 0), [schema]);
 
   const fields = useMemo(() => (schema ? rootFields(schema, kind) : []), [schema, kind]);
   const shown = fields.filter((f) => f.name.toLowerCase().includes(filter.toLowerCase()));
@@ -40,6 +47,15 @@ export function GraphqlPanel({ gql, onChange, schema, schemaError, loading, onFe
             value={gql.operationName}
             onChange={(e) => onChange({ ...gql, operationName: e.target.value })}
           />
+          <button
+            className={`schema-btn ${open ? 'on' : ''}`}
+            disabled={loading}
+            title={schema ? 'Show or hide the schema explorer' : 'Introspect the endpoint with this request’s headers and session'}
+            onClick={() => (schema || schemaError ? setOpen(!open) : onFetchSchema())}
+          >
+            <Icon name="schema" size={14} />
+            {loading ? 'Fetching…' : schema ? <>Schema <span className="n">{fieldCount}</span></> : schemaError ? 'Schema error' : 'Fetch schema'}
+          </button>
         </div>
         <div className="editor-box grow">
           <CodeEditor
@@ -57,18 +73,26 @@ export function GraphqlPanel({ gql, onChange, schema, schemaError, loading, onFe
         </div>
       </div>
 
+      {open && (
       <aside className="schema">
         <div className="schema-head">
-          <button onClick={onFetchSchema} disabled={loading}>
-            {loading ? 'Fetching…' : schema ? '↻ Refetch schema' : 'Fetch schema'}
+          <strong>Schema</strong>
+          <span className="grow" />
+          <button className="small" onClick={onFetchSchema} disabled={loading} title="Fetch the schema again">
+            {loading ? 'Fetching…' : schema ? 'Refetch' : 'Retry'}
           </button>
-          {schema && (
+          <button className="icon-btn" title="Close" onClick={() => setOpen(false)}>
+            <Icon name="close" size={14} />
+          </button>
+        </div>
+        {schema && (
+          <div className="row">
             <div className="seg small">
               <button className={view === 'fields' ? 'on' : ''} onClick={() => setView('fields')}>Fields</button>
               <button className={view === 'sdl' ? 'on' : ''} onClick={() => setView('sdl')}>SDL</button>
             </div>
-          )}
-        </div>
+          </div>
+        )}
         {schemaError && <div className="error-box">{schemaError}</div>}
         {!schema && !schemaError && (
           <p className="muted small">
@@ -110,6 +134,7 @@ export function GraphqlPanel({ gql, onChange, schema, schemaError, loading, onFe
           </div>
         )}
       </aside>
+      )}
     </div>
   );
 }
