@@ -79,6 +79,8 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [openReq, setOpenReq] = useState(true);
   const [openSess, setOpenSess] = useState(true);
+  const [collapsed, setCollapsed] = usePersisted<boolean>('trident.sidebarCollapsed', () => false);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [view, setView] = useState<View>({ kind: 'request' });
   const [tab, setTab] = useState<ReqTab>('params');
   const [resTab, setResTab] = useState<'response' | 'fuzz'>('fuzz');
@@ -222,6 +224,9 @@ export default function App() {
         e.preventDefault();
         if (e.shiftKey) startFuzz();
         else sendOnce();
+      } else if (mod && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setCollapsed((c) => !c);
       } else if (mod && e.key === ',') {
         e.preventDefault();
         setShowSettings(true);
@@ -259,35 +264,45 @@ export default function App() {
       <div className="app">
         <div className="glow" />
         {/* ------------------------------------------------ sidebar */}
-        <aside className="sidebar">
+        <aside className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
           <div className="team">
-            <div className="team-logo">
+            <button className="team-logo" title={collapsed ? 'Expand sidebar (⌘B)' : 'Trident'} onClick={() => collapsed && setCollapsed(false)}>
               <img src={markUrl} alt="" />
-            </div>
+            </button>
             <div className="team-text">
               <small>Workspace</small>
               <strong>Trident</strong>
             </div>
+            <button className="icon-btn collapse-btn" title="Collapse sidebar (⌘B)" onClick={() => setCollapsed(true)}>
+              <Icon name="sidebar" size={17} />
+            </button>
           </div>
 
-          <label className="search">
+          <label
+            className="search"
+            title="Search"
+            onClick={() => {
+              if (collapsed) {
+                setCollapsed(false);
+                setTimeout(() => searchRef.current?.focus(), 0);
+              }
+            }}
+          >
             <Icon name="search" size={17} />
-            <input placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} spellCheck={false} />
+            <input ref={searchRef} placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} spellCheck={false} />
           </label>
 
           <nav className="nav">
-            <button className={view.kind === 'request' ? 'on' : ''} onClick={() => setView({ kind: 'request' })}>
-              <Icon name="requests" size={18} /> Requests
+            <button className={view.kind === 'request' ? 'on' : ''} title="Requests" onClick={() => setView({ kind: 'request' })}>
+              <Icon name="requests" size={18} /> <span className="label">Requests</span>
             </button>
             <button
               className={view.kind === 'session' ? 'on' : ''}
+              title="Sessions"
               onClick={() => (sessions.length ? setView({ kind: 'session', id: sessions[0].id }) : addSession())}
             >
-              <Icon name="sessions" size={18} /> Sessions
+              <Icon name="sessions" size={18} /> <span className="label">Sessions</span>
               {sessions.length > 0 && <span className="nav-count">{sessions.length}</span>}
-            </button>
-            <button onClick={() => setShowSettings(true)}>
-              <Icon name="settings" size={18} /> Settings
             </button>
           </nav>
 
@@ -375,15 +390,31 @@ export default function App() {
         </aside>
         {/* ------------------------------------------------ main */}
         <main>
+          <div className="top-row">
+            <div className="crumbs">
+              <Icon name="home" size={16} />
+              <Icon name="chevron" size={13} />
+              {view.kind === 'session' && editingSession ? (
+                <>
+                  <span>Sessions</span>
+                  <Icon name="chevron" size={13} />
+                  <span className="crumb-on">{editingSession.name}</span>
+                </>
+              ) : (
+                <>
+                  <span>Requests</span>
+                  <Icon name="chevron" size={13} />
+                  <span className="crumb-on">{doc.bodyKind === 'graphql' ? 'GraphQL' : 'REST'}</span>
+                </>
+              )}
+            </div>
+            <span className="grow" />
+            <button className="top-icon" title="Settings (⌘,)" onClick={() => setShowSettings(true)}>
+              <Icon name="settings" size={18} />
+            </button>
+          </div>
           {view.kind === 'session' && editingSession ? (
             <div className="session-page">
-              <div className="crumbs">
-                <Icon name="home" size={16} />
-                <Icon name="chevron" size={13} />
-                <span>Sessions</span>
-                <Icon name="chevron" size={13} />
-                <span className="crumb-on">{editingSession.name}</span>
-              </div>
               <SessionEditor
                 s={editingSession}
                 onChange={updateSession}
@@ -397,13 +428,6 @@ export default function App() {
           ) : (
             <>
               <header className="page-head">
-                <div className="crumbs">
-                  <Icon name="home" size={16} />
-                  <Icon name="chevron" size={13} />
-                  <span>Requests</span>
-                  <Icon name="chevron" size={13} />
-                  <span className="crumb-on">{doc.bodyKind === 'graphql' ? 'GraphQL' : 'REST'}</span>
-                </div>
                 <div className="title-row">
                   <input className="page-title" value={doc.name} spellCheck={false} onChange={(e) => setDoc({ ...doc, name: e.target.value })} />
                   <div className="session-select" style={{ ['--c' as string]: activeSession?.color ?? '#6b6f76' }}>
