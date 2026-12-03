@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { GraphQLSchema } from 'graphql';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import markUrl from './assets/mark.png';
 import { CodeEditor } from './components/CodeEditor';
 import { FuzzPanel } from './components/FuzzPanel';
 import { GraphqlPanel } from './components/GraphqlPanel';
@@ -261,9 +262,7 @@ export default function App() {
         <aside className="sidebar">
           <div className="team">
             <div className="team-logo">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-                <path d="M12 4v16M6 4v4a6 6 0 0 0 12 0V4" />
-              </svg>
+              <img src={markUrl} alt="" />
             </div>
             <div className="team-text">
               <small>Workspace</small>
