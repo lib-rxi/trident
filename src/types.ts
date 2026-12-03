@@ -48,6 +48,10 @@ export interface ReqDoc {
   gql: GqlBody;
   markers: Record<string, MarkerCfg>;
   mode: Mode;
+  /** Session used for Send and for a fuzz run with no sessions picked. */
+  sessionId: string | null;
+  /** Sessions to repeat every payload under (authorization testing). */
+  fuzzSessions: string[];
 }
 
 export interface Settings {
@@ -67,6 +71,7 @@ export interface FuzzResult {
   runId: string;
   index: number;
   payloads: Record<string, string>;
+  session: string | null;
   method: string;
   url: string;
   requestHeaders: [string, string][];
@@ -123,5 +128,7 @@ export function newDoc(name = 'New request'): ReqDoc {
     gql: { query: '', variables: '{}', operationName: '' },
     markers: { id: { values: '1\n2\n3\n100\n-1\n0\n9999999999', default: '1', encoding: 'auto' } },
     mode: 'sniper',
+    sessionId: null,
+    fuzzSessions: [],
   };
 }

@@ -1,0 +1,40 @@
+const PATHS: Record<string, string> = {
+  requests: 'M4 6h16M4 12h16M4 18h10',
+  sessions: 'M15 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM5 20a7 7 0 0 1 14 0M19 8v4M21 10h-4',
+  settings:
+    'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7.4-3a7.4 7.4 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-2-1.2L14.5 3h-5l-.4 2.6a7.6 7.6 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 2 1.2l.4 2.6h5l.4-2.6a7.6 7.6 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2Z',
+  plus: 'M12 5v14M5 12h14',
+  play: 'M7 5v14l11-7z',
+  stop: 'M7 7h10v10H7z',
+  send: 'M5 12h13M13 6l6 6-6 6',
+  mark: 'M9 4 7 20M17 4l-2 16M4 9h16M3 15h16',
+  copy: 'M9 9h10v10H9zM5 15V5h10',
+  trash: 'M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
+  close: 'M6 6l12 12M18 6 6 18',
+  key: 'M14 10a4 4 0 1 0-3.9 4H11v2h2v2h2v-2l-1-1v-1.1A4 4 0 0 0 14 10Z',
+  bolt: 'M13 3 4 14h7l-1 7 9-11h-7z',
+  shield: 'M12 3 5 6v6c0 4 3 7.5 7 9 4-1.5 7-5 7-9V6z',
+  download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
+  chevron: 'm9 6 6 6-6 6',
+  user: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21a8 8 0 0 1 16 0',
+};
+
+export function Icon({ name, size = 16, className = '' }: { name: keyof typeof PATHS | string; size?: number; className?: string }) {
+  const fill = name === 'play' || name === 'stop' || name === 'bolt';
+  return (
+    <svg
+      className={`ico ${className}`}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill={fill ? 'currentColor' : 'none'}
+      stroke="currentColor"
+      strokeWidth={fill ? 0 : 1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d={PATHS[name] ?? ''} />
+    </svg>
+  );
+}

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { emptyMarker, parseValues, usedMarkers } from '../request';
 import type { Encoding, MarkerCfg, Mode, ReqDoc } from '../types';
 import { BUILTIN_LISTS, numberRange } from '../wordlists';
+import { NO_SESSION, type Session } from '../sessions';
 
 const MODES: { id: Mode; label: string; help: string }[] = [
   { id: 'sniper', label: 'Sniper', help: 'One variable at a time; the others keep their default. Requests = sum of list sizes.' },
@@ -18,7 +19,7 @@ const ENCODINGS: { id: Encoding; label: string }[] = [
   { id: 'base64', label: 'Base64' },
 ];
 
-export function FuzzPanel({ doc, onChange, total }: { doc: ReqDoc; onChange: (d: ReqDoc) => void; total: number }) {
+export function FuzzPanel({ doc, onChange, total, sessions }: { doc: ReqDoc; onChange: (d: ReqDoc) => void; total: number; sessions: Session[] }) {
   const names = usedMarkers(doc);
   const orphans = Object.keys(doc.markers).filter((n) => !names.includes(n));
   const setMarker = (name: string, patch: Partial<MarkerCfg>) =>
@@ -33,6 +34,31 @@ export function FuzzPanel({ doc, onChange, total }: { doc: ReqDoc; onChange: (d:
             <span>{m.help}</span>
           </button>
         ))}
+      </div>
+
+      <div className="card sessions-pick">
+        <div className="card-title">Run as</div>
+        <p className="hint">
+          Pick several identities to send every payload once per session — then compare status codes per session in the results to spot broken
+          access control. With none picked, the request’s own session is used.
+        </p>
+        <div className="chips">
+          {[{ id: NO_SESSION, name: 'anonymous', color: '#71717a' }, ...sessions].map((s) => {
+            const on = (doc.fuzzSessions ?? []).includes(s.id);
+            return (
+              <button
+                key={s.id}
+                className={`session-chip ${on ? 'on' : ''}`}
+                style={{ ['--c' as string]: s.color }}
+                onClick={() =>
+                  onChange({ ...doc, fuzzSessions: on ? doc.fuzzSessions.filter((x) => x !== s.id) : [...(doc.fuzzSessions ?? []), s.id] })
+                }
+              >
+                <i /> {s.name}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {names.length === 0 ? (

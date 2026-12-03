@@ -71,6 +71,20 @@ pub struct Settings {
     pub body_preview_bytes: usize,
 }
 
+/// One identity to send the request as (a "session"): auth headers, auth
+/// query params and `{{variables}}`. A run repeats every payload per variant.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Variant {
+    pub label: String,
+    #[serde(default)]
+    pub headers: Vec<HeaderKV>,
+    #[serde(default)]
+    pub query: Vec<HeaderKV>,
+    #[serde(default)]
+    pub vars: BTreeMap<String, String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FuzzJob {
@@ -79,6 +93,8 @@ pub struct FuzzJob {
     pub markers: Vec<Marker>,
     pub mode: Mode,
     pub settings: Settings,
+    #[serde(default)]
+    pub variants: Vec<Variant>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -87,6 +103,7 @@ pub struct FuzzResult {
     pub run_id: String,
     pub index: u64,
     pub payloads: BTreeMap<String, String>,
+    pub session: Option<String>,
     pub method: String,
     pub url: String,
     pub request_headers: Vec<(String, String)>,
@@ -133,7 +150,7 @@ fn raw_total(markers: &[Marker], mode: Mode) -> u64 {
 
 /// Number of requests a job will send, after the `max_requests` cap.
 pub fn total(job: &FuzzJob) -> u64 {
-    let n = raw_total(&job.markers, job.mode);
+    let n = raw_total(&job.markers, job.mode).saturating_mul(job.variants.len().max(1) as u64);
     if job.settings.max_requests > 0 {
         n.min(job.settings.max_requests)
     } else {
@@ -284,26 +301,78 @@ fn err_chain(e: &(dyn std::error::Error + 'static)) -> String {
     s
 }
 
+/// Replaces `{{name}}` with session variables. Unknown names are left as-is.
+fn apply_vars(s: &str, vars: &BTreeMap<String, String>) -> String {
+    if vars.is_empty() || !s.contains("{{") {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(start) = rest.find("{{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        match after.find("}}") {
+            Some(end) => {
+                let name = after[..end].trim();
+                match vars.get(name) {
+                    Some(v) => out.push_str(v),
+                    None => out.push_str(&rest[start..start + 2 + end + 2]),
+                }
+                rest = &after[end + 2..];
+            }
+            None => {
+                out.push_str(&rest[start..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 async fn send(
     client: &reqwest::Client,
     job: &FuzzJob,
     index: u64,
     payloads: BTreeMap<String, String>,
+    variant: Option<&Variant>,
 ) -> FuzzResult {
     let r = &job.request;
     let m = &job.markers;
-    let url = fill(&r.url, m, &payloads, Ctx::Url);
-    let headers: Vec<(String, String)> = r
+    let empty = BTreeMap::new();
+    let vars = variant.map(|v| &v.vars).unwrap_or(&empty);
+    let mut url = apply_vars(&fill(&r.url, m, &payloads, Ctx::Url), vars);
+    let mut headers: Vec<(String, String)> = r
         .headers
         .iter()
         .filter(|h| !h.key.trim().is_empty())
         .map(|h| {
             (
-                fill(h.key.trim(), m, &payloads, Ctx::Header),
-                fill(&h.value, m, &payloads, Ctx::Header),
+                apply_vars(&fill(h.key.trim(), m, &payloads, Ctx::Header), vars),
+                apply_vars(&fill(&h.value, m, &payloads, Ctx::Header), vars),
             )
         })
         .collect();
+    if let Some(v) = variant {
+        // Session auth wins over a request header with the same name.
+        for h in v.headers.iter().filter(|h| !h.key.trim().is_empty()) {
+            let key = apply_vars(h.key.trim(), vars);
+            headers.retain(|(k, _)| !k.eq_ignore_ascii_case(&key));
+            headers.push((key, apply_vars(&h.value, vars)));
+        }
+        for q in v.query.iter().filter(|q| !q.key.trim().is_empty()) {
+            let (base, frag) = match url.find('#') {
+                Some(i) => (url[..i].to_string(), url[i..].to_string()),
+                None => (url.clone(), String::new()),
+            };
+            let sep = if base.contains('?') { '&' } else { '?' };
+            url = format!(
+                "{base}{sep}{}={}{frag}",
+                urlencoding::encode(q.key.trim()),
+                urlencoding::encode(&apply_vars(&q.value, vars))
+            );
+        }
+    }
     let ct = headers
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
@@ -316,13 +385,14 @@ async fn send(
     } else {
         BodyKind::Other
     };
-    let body = r.body.as_ref().map(|b| fill(b, m, &payloads, Ctx::Body(kind)));
+    let body = r.body.as_ref().map(|b| apply_vars(&fill(b, m, &payloads, Ctx::Body(kind)), vars));
     let method = r.method.trim().to_uppercase();
 
     let mut res = FuzzResult {
         run_id: job.run_id.clone(),
         index,
         payloads,
+        session: variant.map(|v| v.label.clone()),
         method: method.clone(),
         url: url.clone(),
         request_headers: headers.clone(),
@@ -403,7 +473,7 @@ async fn wait_turn(gate: &Mutex<Instant>, s: &Settings) {
 pub async fn send_single(job: &FuzzJob) -> Result<FuzzResult, String> {
     let client = build_client(&job.settings)?;
     let payloads = job.markers.iter().map(|m| (m.name.clone(), m.default.clone())).collect();
-    Ok(send(&client, job, 0, payloads).await)
+    Ok(send(&client, job, 0, payloads, job.variants.first()).await)
 }
 
 pub async fn run(app: AppHandle, job: FuzzJob, cancel: Arc<AtomicBool>) {
@@ -441,10 +511,14 @@ pub async fn run(app: AppHandle, job: FuzzJob, cancel: Arc<AtomicBool>) {
             (client.clone(), job.clone(), app.clone(), sent.clone(), gate.clone(), cancel.clone());
         set.spawn(async move {
             let _permit = permit;
-            let payloads = payloads_at(&job.markers, job.mode, i);
+            // Sessions vary fastest so the same payload under each identity
+            // lands side by side in the results.
+            let nv = job.variants.len().max(1) as u64;
+            let variant = job.variants.get((i % nv) as usize);
+            let payloads = payloads_at(&job.markers, job.mode, i / nv);
             let mut attempt = 0u32;
             loop {
-                let mut r = send(&client, &job, i, payloads.clone()).await;
+                let mut r = send(&client, &job, i, payloads.clone(), variant).await;
                 if r.status == Some(429)
                     && job.settings.backoff_on_429
                     && attempt < 3
@@ -568,6 +642,12 @@ mod tests {
             },
             markers: vec![mk("id", &["a/\"b"])],
             mode: Mode::Sniper,
+            variants: vec![Variant {
+                label: "admin".into(),
+                headers: vec![HeaderKV { key: "x-role".into(), value: "Bearer {{tok}}".into() }],
+                query: vec![HeaderKV { key: "api_key".into(), value: "k 1".into() }],
+                vars: [("tok".to_string(), "T0K".to_string())].into(),
+            }],
             settings: Settings {
                 concurrency: 1, delay_ms: 0, jitter_ms: 0, timeout_ms: 5000, max_requests: 0,
                 follow_redirects: false, insecure_tls: false, proxy: String::new(), backoff_on_429: false,
@@ -575,10 +655,13 @@ mod tests {
             },
         };
         let client = build_client(&job.settings).unwrap();
-        let r = send(&client, &job, 0, payloads_at(&job.markers, job.mode, 0)).await;
+        let r = send(&client, &job, 0, payloads_at(&job.markers, job.mode, 0), job.variants.first()).await;
         assert_eq!(r.status, Some(418), "{:?}", r.error);
-        assert!(r.body.starts_with("POST /u/a%2F%22b HTTP/1.1"), "{}", r.body);
-        assert!(r.body.to_ascii_lowercase().contains("x-role: a/\"b"), "{}", r.body);
+        assert!(r.body.starts_with("POST /u/a%2F%22b?api_key=k%201 HTTP/1.1"), "{}", r.body);
+        // The session header replaces the request's own X-Role header.
+        assert!(r.body.to_ascii_lowercase().contains("x-role: bearer t0k"), "{}", r.body);
+        assert!(!r.body.contains("a/\"b\r\n"), "{}", r.body);
+        assert_eq!(r.session.as_deref(), Some("admin"));
         assert!(r.body.ends_with(r#"{"id":"a/\"b"}"#), "{}", r.body);
     }
 

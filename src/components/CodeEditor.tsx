@@ -7,9 +7,11 @@ import type { GraphQLSchema } from 'graphql';
 import { useMemo, useRef } from 'react';
 import { setActiveField } from '../markable';
 
+const fuzzMark = Decoration.mark({ class: 'cm-fuzz-marker' });
+const varMark = Decoration.mark({ class: 'cm-var' });
 const markerDeco = new MatchDecorator({
-  regexp: /§[^§\n]+§/g,
-  decoration: Decoration.mark({ class: 'cm-fuzz-marker' }),
+  regexp: /§[^§\n]+§|\{\{\s*[\w.-]+\s*\}\}/g,
+  decoration: (m) => (m[0].startsWith('§') ? fuzzMark : varMark),
 });
 
 const markerHighlight = ViewPlugin.fromClass(

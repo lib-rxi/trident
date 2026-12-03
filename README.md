@@ -13,6 +13,11 @@ It's a desktop app: a Rust engine (Tauri 2 + reqwest + tokio) with a React UI.
 - **Fuzz variables**: select text anywhere (URL, param, header name or value, body, GraphQL query or variables) and press **Mark §** or `⌘/Ctrl ⇧ M`. You can also type `§name§` directly.
   - Each variable has a default value, an encoding (auto by location, raw, URL, JSON-escape, base64) and its own payload list.
   - Payloads come from a text area (one per line), a wordlist file, built-in lists, or a number-range generator.
+- **Sessions**: named identities that requests are sent as. Each one has a token type: Bearer (with a JWT decoder that shows claims and expiry), Cookie, API key (header or query), Basic, or Custom.
+  - Paste a JWT, an `Authorization:`, `Cookie:` or `Set-Cookie:` header, or a whole DevTools "Copy as cURL" command, and the session fills itself in.
+  - Sessions can add extra headers (CSRF, tenant) and `{{variables}}`, which you can use anywhere in a request. `{{token}}` and `{{session}}` are always available.
+  - Pick a session per request, or have a fuzz run repeat every payload as several sessions (anonymous included). A status-by-session table then shows broken access control at a glance.
+  - **To session** on any response copies a token (JSON path), a header or Set-Cookie into a session, e.g. right after a login call.
 - **Attack modes**: Sniper, Battering ram, Pitchfork and Cluster bomb. The request count is shown before you start.
 - **Throttle** (Settings, `⌘/Ctrl ,`): concurrency, a global delay between requests, random jitter, timeout, a cap on requests per run, and automatic back-off on 429 (honours `Retry-After`). Also covers the proxy (Burp/ZAP), redirects and invalid TLS.
 - **Results summary**: live progress and req/s, status-code breakdown, length clusters with unique-length rows highlighted as anomalies, and min/avg/p95/max timing. Results go in a sortable, filterable table. Click a row to see the full request and response. Copy the results as CSV.
