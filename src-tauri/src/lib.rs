@@ -1,3 +1,4 @@
+mod console;
 mod engine;
 mod flow;
 
@@ -42,7 +43,11 @@ fn stop_fuzz(state: tauri::State<'_, AppState>) {
 /// Sends one request, with every fuzz variable set to its default value.
 #[tauri::command]
 async fn send_once(job: FuzzJob) -> Result<FuzzResult, String> {
-    engine::send_single(&job).await
+    let r = engine::send_single(&job).await?;
+    if let Some(src) = &job.console {
+        console::request(src, None, &r);
+    }
+    Ok(r)
 }
 
 /// Runs a flow (or one step of it). Progress streams as `flow://step`
@@ -79,7 +84,17 @@ fn stop_flow(state: tauri::State<'_, AppState>) {
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![start_fuzz, stop_fuzz, send_once, run_flow, run_flow_collect, stop_flow])
+        .setup(|app| {
+            console::init(app.handle().clone());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![start_fuzz, stop_fuzz, send_once, run_flow, run_flow_collect, stop_flow,
+            console::console_list,
+            console::console_get,
+            console::console_children,
+            console::console_clear,
+            console::console_log
+        ])
         .run(tauri::generate_context!())
         .expect("error while running trident");
 }

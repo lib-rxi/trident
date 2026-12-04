@@ -255,6 +255,66 @@ Start slow, and raise the rate only as far as the target and your rules of engag
 
 ---
 
-## 10. Where data lives
+## 10. Console: monitoring and logs
+
+The console is a live log of everything Trident sends, with a monitor on top. Open it with **⌘J** (Ctrl J) or the terminal icon at the top right. While it's closed, that icon shows a red count of new errors.
+
+<img src="images/console.png" alt="The console showing requests, a collection run, a flow run and a live fuzz run" width="900" />
+
+### What shows up
+
+| Source | How it appears |
+|---|---|
+| **Send** (and GraphQL schema fetch) | one row per request, badged REST or GQL |
+| **Fuzz** | one row for the whole run, with live progress (sent / total) and an error count. Individual results stay in the Fuzz results tab |
+| **Flows** | one group per run. Expand it to see each step's request, the values it **used** from earlier steps, and the values it **extracted** |
+| **Collections** | one row per request item, badged COLL. A failed check adds a red line saying why. Flow items appear as groups |
+
+Each row shows the time, the status, the method and URL, where it came from, and a duration bar on a shared scale, so slow calls stand out. Requests that failed or returned a 5xx get a red left edge.
+
+### Monitoring strip
+
+Along the top: requests per second with a 40-second sparkline, p50 and p95 latency, the error rate (5xx and network failures), and the mix of status classes. The numbers cover everything since the console was last cleared.
+
+### Inspecting an entry
+
+Click a row to see its summary on the right:
+
+- status, method, URL, time, size, the session it was sent as, and where it came from
+- a timing bar split into **waiting (TTFB)** and **download**
+- tabs for the **Response**, the exact **Request** that went out (after variables and session auth were applied), the response **Headers**, and a ready-to-paste **cURL**
+- **Replay** (send it again exactly as it went out), **Copy cURL** and **Copy body**
+
+For a fuzz or flow group, the summary shows how many requests were sent and the 2xx, 4xx and 5xx counts. For a flow it also lists each step; click a step to jump to it.
+
+<img src="images/console-flow.png" alt="A flow run expanded in the console, showing each step and the token passed between them" width="900" />
+
+### Open: back to where it came from
+
+Every entry has an **Open** button (or press Enter, or double-click the row). It takes you to the view the entry came from, in the state it was in:
+
+- **Request:** opens it in the request editor with that response in the Response tab. If you've since deleted the request, it's restored from the copy the console kept.
+- **Flow run or step:** opens the flow canvas with that run's results on each node, and selects the step.
+- **Collection item:** opens the collection and expands that item in the run report.
+- **Fuzz run:** opens the request on its Fuzz results tab.
+
+<img src="images/console-open-flow.png" alt="Open on a flow step brings up the flow canvas with the step selected and its result shown" width="900" />
+
+Fuzz results and collection reports are kept for the latest run only. Opening an older one shows that run's view with a note that newer results replaced it.
+
+### Filtering and keys
+
+- Type in the filter box to match names, URLs or status codes.
+- Source chips (Requests, Flows, Collections, Fuzz) and status chips (2xx, 4xx, 5xx, errors) can be combined.
+- **J / K** or the arrow keys move through rows, **Enter** opens, **/** focuses the filter, **Esc** closes the console.
+- Drag the top edge to resize. **Pause** freezes the list while traffic keeps being recorded. **Clear** empties it.
+
+### Limits
+
+The console keeps the last 3,000 entries in memory, and response bodies are cut at 1 MB. Nothing is written to disk, so the history goes away when you quit. Flow lines show the actual values passed between steps, tokens included, so keep that in mind when screen-sharing.
+
+---
+
+## 11. Where data lives
 
 Everything (requests, sessions and their tokens, settings) is kept in the app's local storage on your machine. Nothing is sent anywhere except the requests you fire. To wipe it, delete the app's data directory or remove the sessions in the UI.

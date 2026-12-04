@@ -5,7 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import markUrl from './assets/mark.png';
 import { CodeEditor } from './components/CodeEditor';
 import { CollectionView } from './components/CollectionView';
-import { FlowView } from './components/FlowView';
+import { ConsolePanel } from './components/ConsolePanel';
+import { FlowView, primeFlowRun } from './components/FlowView';
 import { FuzzPanel } from './components/FuzzPanel';
 import { GraphqlPanel } from './components/GraphqlPanel';
 import { Icon } from './components/Icon';
@@ -15,7 +16,8 @@ import { SessionEditor } from './components/SessionsView';
 import { SettingsModal } from './components/SettingsModal';
 import { SessionsCtx } from './ctx';
 import { newCollection, newItem, type Collection } from './collections';
-import { newFlow, type Flow } from './flows';
+import { getChildren, getEntry, useConsole, type ConsoleEntry, type ConsoleSource } from './console';
+import { newFlow, type Flow, type StepState } from './flows';
 import { introspectionBody, schemaFromResponse } from './graphql';
 import { autoHeaders, UA_PRESETS } from './headers';
 import { getActiveField } from './markable';
@@ -54,7 +56,11 @@ const BODY_KINDS: { id: BodyKind; label: string }[] = [
 ];
 
 type ReqTab = 'params' | 'headers' | 'body' | 'fuzz';
-type View = { kind: 'request' } | { kind: 'session'; id: string } | { kind: 'flow'; id: string } | { kind: 'collection'; id: string };
+type View =
+  | { kind: 'request' }
+  | { kind: 'session'; id: string }
+  | { kind: 'flow'; id: string; focus?: { nodeId: string | null; nonce: number } }
+  | { kind: 'collection'; id: string; focus?: { itemId: string; runId: string; nonce: number } };
 
 function graphqlStarter(): ReqDoc {
   return {
@@ -94,7 +100,20 @@ export default function App() {
   const [tab, setTab] = useState<ReqTab>('params');
   const [resTab, setResTab] = useState<'response' | 'fuzz'>('fuzz');
   const [showSettings, setShowSettings] = useState(false);
-  const [single, setSingle] = useState<FuzzResult | null>(null);
+  /** Last single response per request. */
+  const [singles, setSingles] = useState<Record<string, FuzzResult>>({});
+  const [consoleOpen, setConsoleOpen] = usePersisted<boolean>('trident.consoleOpen', () => false);
+  const [consoleH, setConsoleH] = usePersisted<number>('trident.consoleHeight', () => 380);
+  const con = useConsole();
+  const seenAt = useRef(Date.now());
+  useEffect(() => {
+    if (consoleOpen) seenAt.current = Date.now();
+  });
+  const unseenErrors = useMemo(() => {
+    if (consoleOpen) return 0;
+    return con.entries.filter((e) => e.ts > seenAt.current && ((e.kind === 'request' && (e.result?.status == null || e.result.status >= 500)) || (e.kind === 'log' && e.level === 'error'))).length;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [con.entries, consoleOpen]);
   const [sending, setSending] = useState(false);
   const [run, setRun] = useState<RunState | null>(null);
   const [results, setResults] = useState<FuzzResult[]>([]);
@@ -105,6 +124,7 @@ export default function App() {
   const [, tick] = useState(0);
 
   const doc = docs.find((d) => d.id === activeId) ?? docs[0];
+  const single = singles[doc.id] ?? null;
   const setDoc = useCallback((d: ReqDoc) => setDocs((all) => all.map((x) => (x.id === d.id ? d : x))), [setDocs]);
   const allSettings = { ...DEFAULT_SETTINGS, ...settings };
   const updateSession = useCallback((s: Session) => setSessions((all) => all.map((x) => (x.id === s.id ? s : x))), [setSessions]);
@@ -154,7 +174,7 @@ export default function App() {
     return s ? [toVariant(s)] : [];
   };
 
-  const job = (d: ReqDoc, runId: string, forFuzz: boolean, s: Settings = allSettings) => {
+  const job = (d: ReqDoc, runId: string, forFuzz: boolean, s: Settings = allSettings, source: ConsoleSource | null = null) => {
     const names = usedMarkers(d);
     return {
       runId,
@@ -166,6 +186,7 @@ export default function App() {
       mode: d.mode,
       settings: s,
       variants: variantsFor(d, forFuzz),
+      console: source,
     };
   };
 
@@ -173,7 +194,9 @@ export default function App() {
     setSending(true);
     setResTab('response');
     try {
-      setSingle(await invoke<FuzzResult>('send_once', { job: job(doc, 'single', false) }));
+      const d = doc;
+      const r = await invoke<FuzzResult>('send_once', { job: job(d, 'single', false, allSettings, { kind: 'request', label: d.name, docId: d.id, snapshot: d }) });
+      setSingles((m) => ({ ...m, [d.id]: r }));
     } catch (e) {
       flash(String(e));
     } finally {
@@ -188,7 +211,7 @@ export default function App() {
       buffer.current = [];
       setResults([]);
       setResTab('fuzz');
-      const total = await invoke<number>('start_fuzz', { job: job(doc, runId, true) });
+      const total = await invoke<number>('start_fuzz', { job: job(doc, runId, true, allSettings, { kind: 'fuzz', label: `Fuzz · ${doc.name}`, docId: doc.id, runId }) });
       setRun({ runId, total, startedAt: Date.now(), finishedAt: null, cancelled: false, error: null });
     } catch (e) {
       runIdRef.current = null;
@@ -203,7 +226,7 @@ export default function App() {
     setSchemaErr(null);
     try {
       const introspect: ReqDoc = { ...doc, method: 'POST', bodyKind: 'json', body: introspectionBody() };
-      const r = await invoke<FuzzResult>('send_once', { job: job(introspect, 'schema', false, { ...allSettings, bodyPreviewBytes: 64 * 1024 * 1024 }) });
+      const r = await invoke<FuzzResult>('send_once', { job: job(introspect, 'schema', false, { ...allSettings, bodyPreviewBytes: 64 * 1024 * 1024 }, { kind: 'schema', label: `${doc.name} · schema`, docId: doc.id }) });
       if (r.error) throw new Error(r.error);
       setSchemas((s) => ({ ...s, [doc.id]: schemaFromResponse(r.body) }));
     } catch (e) {
@@ -236,6 +259,9 @@ export default function App() {
       } else if (mod && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         setCollapsed((c) => !c);
+      } else if (mod && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        setConsoleOpen((o) => !o);
       } else if (mod && e.key === ',') {
         e.preventDefault();
         setShowSettings(true);
@@ -292,6 +318,85 @@ export default function App() {
     updateCollection({ ...c, items: [...c.items, doc ? newItem('request', doc) : newItem('flow', fl)] });
     flash(`Added to ${c.name}`);
   };
+  /** The console's Open button: show an entry where it came from. */
+  const openEntry = async (e: ConsoleEntry) => {
+    const src = e.source;
+    const full = e.light ? (await getEntry(e.id)) ?? e : e;
+    const nonce = Date.now();
+    if (src.kind === 'request' || src.kind === 'schema' || src.kind === 'fuzz') {
+      let id = src.docId;
+      if (!docs.some((d) => d.id === id)) {
+        if (src.kind !== 'request' || !src.snapshot) return flash('That request was deleted.');
+        setDocs((all) => [...all, src.snapshot]);
+        flash('Restored the deleted request from the console.');
+        id = src.snapshot.id;
+      }
+      setActiveId(id);
+      setView({ kind: 'request' });
+      if (src.kind === 'fuzz') {
+        setResTab('fuzz');
+        if (src.runId !== runIdRef.current) flash('A newer fuzz run replaced these results.');
+      } else if (full.result) {
+        const r = full.result;
+        setSingles((m) => ({ ...m, [id]: r }));
+        setResTab('response');
+      }
+      return;
+    }
+    if (src.kind === 'collection') {
+      if (!collections.some((c) => c.id === src.collectionId)) return flash('That collection was deleted.');
+      setView({ kind: 'collection', id: src.collectionId, focus: { itemId: src.itemId, runId: src.runId, nonce } });
+      return;
+    }
+    // flow: rebuild the run from the console so the canvas shows these results
+    if (!flows.some((f) => f.id === src.flowId)) return flash('That flow was deleted.');
+    const groupId = e.kind === 'group' ? e.id : e.parent;
+    if (groupId) {
+      const kids = await getChildren(groupId);
+      const steps: Record<string, StepState> = {};
+      const order: string[] = [];
+      for (const k of kids) {
+        const node = k.source.kind === 'flow' ? k.source.nodeId : undefined;
+        if (!node) continue;
+        if (!order.includes(node)) order.push(node);
+        const prev = steps[node] ?? { state: 'failed' as const, result: null, outputs: {}, inputs: {}, error: null };
+        if (k.kind === 'request' && k.result) {
+          const ok = k.result.status != null && k.result.status < 400 && !k.result.error;
+          steps[node] = { ...prev, state: ok ? 'done' : 'failed', result: k.result, error: k.result.error };
+        } else if (k.kind === 'log' && k.message) {
+          const m = k.message.match(/: extracted (.+?) = ([\s\S]*)$/);
+          if (m) steps[node] = { ...prev, outputs: { ...prev.outputs, [m[1]]: m[2] } };
+          else if (k.level === 'error') steps[node] = { ...prev, state: 'failed', error: k.message.replace(/^[^:]*: /, '') };
+        }
+      }
+      primeFlowRun(src.flowId, steps, order);
+    }
+    setView({ kind: 'flow', id: src.flowId, focus: { nodeId: src.nodeId ?? null, nonce } });
+  };
+
+  /** Sends a logged request again exactly as it went out. */
+  const replay = async (e: ConsoleEntry) => {
+    const full = e.light ? (await getEntry(e.id)) ?? e : e;
+    const r = full.result;
+    if (!r) return;
+    try {
+      const out = await invoke<FuzzResult>('send_once', {
+        job: {
+          runId: 'replay',
+          request: { method: r.method, url: r.url, headers: r.requestHeaders.map(([key, value]) => ({ key, value })), body: r.requestBody },
+          markers: [],
+          mode: 'sniper',
+          settings: allSettings,
+          variants: [],
+          console: { ...full.source, label: `${full.label} (replay)` },
+        },
+      });
+      flash(`Replayed: ${out.status ?? out.error ?? 'no response'}`);
+    } catch (err) {
+      flash(String(err));
+    }
+  };
+
   const updateFlow = useCallback((f: Flow) => setFlows((all) => all.map((x) => (x.id === f.id ? f : x))), [setFlows]);
 
   return (
@@ -327,45 +432,22 @@ export default function App() {
             <input ref={searchRef} placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} spellCheck={false} />
           </label>
 
-          <nav className="nav">
-            <button
-              className={view.kind === 'collection' ? 'on' : ''}
-              title="Collections"
-              onClick={() => (collections.length ? setView({ kind: 'collection', id: collections[0].id }) : addCollection())}
-            >
-              <Icon name="collection" size={18} /> <span className="label">Collections</span>
-              {collections.length > 0 && <span className="nav-count">{collections.length}</span>}
-            </button>
-            <button className={view.kind === 'request' ? 'on' : ''} title="Requests" onClick={() => setView({ kind: 'request' })}>
-              <Icon name="requests" size={18} /> <span className="label">Requests</span>
-            </button>
-            <button
-              className={view.kind === 'session' ? 'on' : ''}
-              title="Sessions"
-              onClick={() => (sessions.length ? setView({ kind: 'session', id: sessions[0].id }) : addSession())}
-            >
-              <Icon name="sessions" size={18} /> <span className="label">Sessions</span>
-              {sessions.length > 0 && <span className="nav-count">{sessions.length}</span>}
-            </button>
-            <button
-              className={view.kind === 'flow' ? 'on' : ''}
-              title="Flows"
-              onClick={() => (flows.length ? setView({ kind: 'flow', id: flows[0].id }) : addFlow())}
-            >
-              <Icon name="flow" size={18} /> <span className="label">Flows</span>
-              {flows.length > 0 && <span className="nav-count">{flows.length}</span>}
-            </button>
-          </nav>
 
           <div className="side-scroll">
             <div className="section">
               <div className="section-head">
-                <button className="section-toggle" onClick={() => setOpenColls(!openColls)}>
-                  <Icon name={openColls ? 'chevdown' : 'chevron'} size={14} /> Collections
+                <button className="chev" title={openColls ? 'Hide collections' : 'Show collections'} onClick={() => setOpenColls(!openColls)}>
+                  <Icon name={openColls ? 'chevdown' : 'chevron'} size={14} />
                 </button>
-                <button className="icon-btn" title="New collection" onClick={addCollection}>
+                <button className={`nav-main ${view.kind === 'collection' ? 'on' : ''}`} title="Collections" onClick={() => (collections.length ? setView({ kind: 'collection', id: collections[0].id }) : addCollection())}>
+                  <Icon name="collection" size={18} /> <span className="label">Collections</span>
+                  {collections.length > 0 && <span className="nav-count">{collections.length}</span>}
+                </button>
+                <span className="row-actions">
+                  <button className="icon-btn" title="New collection" onClick={addCollection}>
                   <Icon name="plus" size={15} />
                 </button>
+                </span>
               </div>
               {openColls && (
                 <ul className="tree">
@@ -415,15 +497,20 @@ export default function App() {
             </div>
             <div className="section">
               <div className="section-head">
-                <button className="section-toggle" onClick={() => setOpenReq(!openReq)}>
-                  <Icon name={openReq ? 'chevdown' : 'chevron'} size={14} /> Requests
+                <button className="chev" title={openReq ? 'Hide requests' : 'Show requests'} onClick={() => setOpenReq(!openReq)}>
+                  <Icon name={openReq ? 'chevdown' : 'chevron'} size={14} />
                 </button>
-                <button className="icon-btn" title="New REST request" onClick={() => addDoc(newDoc())}>
+                <button className={`nav-main ${view.kind === 'request' ? 'on' : ''}`} title="Requests" onClick={() => setView({ kind: 'request' })}>
+                  <Icon name="requests" size={18} /> <span className="label">Requests</span>
+                </button>
+                <span className="row-actions">
+                  <button className="icon-btn" title="New REST request" onClick={() => addDoc(newDoc())}>
                   <Icon name="plus" size={15} />
                 </button>
-                <button className="icon-btn" title="New GraphQL request" onClick={() => addDoc(graphqlStarter())}>
+                  <button className="icon-btn" title="New GraphQL request" onClick={() => addDoc(graphqlStarter())}>
                   <span className="gql-mini">GQL</span>
                 </button>
+                </span>
               </div>
               {openReq && (
                 <ul className="tree">
@@ -441,6 +528,7 @@ export default function App() {
                         className={d.id === doc.id && view.kind === 'request' ? 'on' : ''}
                         onClick={() => (setActiveId(d.id), setView({ kind: 'request' }))}
                       >
+                        <Icon name={d.bodyKind === 'graphql' ? 'graphql' : 'rest'} size={14} className={`req-kind ${d.bodyKind === 'graphql' ? 'gql' : 'rest'}`} />
                         <span className={`verb v-${d.bodyKind === 'graphql' ? 'GQL' : d.method}`}>{d.bodyKind === 'graphql' ? 'GQL' : d.method}</span>
                         <span className="tree-name">{d.name}</span>
                         <span className="li-actions">
@@ -466,12 +554,18 @@ export default function App() {
 
             <div className="section">
               <div className="section-head">
-                <button className="section-toggle" onClick={() => setOpenSess(!openSess)}>
-                  <Icon name={openSess ? 'chevdown' : 'chevron'} size={14} /> Sessions
+                <button className="chev" title={openSess ? 'Hide sessions' : 'Show sessions'} onClick={() => setOpenSess(!openSess)}>
+                  <Icon name={openSess ? 'chevdown' : 'chevron'} size={14} />
                 </button>
-                <button className="icon-btn" title="New session" onClick={addSession}>
+                <button className={`nav-main ${view.kind === 'session' ? 'on' : ''}`} title="Sessions" onClick={() => (sessions.length ? setView({ kind: 'session', id: sessions[0].id }) : addSession())}>
+                  <Icon name="sessions" size={18} /> <span className="label">Sessions</span>
+                  {sessions.length > 0 && <span className="nav-count">{sessions.length}</span>}
+                </button>
+                <span className="row-actions">
+                  <button className="icon-btn" title="New session" onClick={addSession}>
                   <Icon name="plus" size={15} />
                 </button>
+                </span>
               </div>
               {openSess && (
                 <ul className="tree">
@@ -494,12 +588,18 @@ export default function App() {
             </div>
             <div className="section">
               <div className="section-head">
-                <button className="section-toggle" onClick={() => setOpenFlows(!openFlows)}>
-                  <Icon name={openFlows ? 'chevdown' : 'chevron'} size={14} /> Flows
+                <button className="chev" title={openFlows ? 'Hide flows' : 'Show flows'} onClick={() => setOpenFlows(!openFlows)}>
+                  <Icon name={openFlows ? 'chevdown' : 'chevron'} size={14} />
                 </button>
-                <button className="icon-btn" title="New flow" onClick={addFlow}>
+                <button className={`nav-main ${view.kind === 'flow' ? 'on' : ''}`} title="Flows" onClick={() => (flows.length ? setView({ kind: 'flow', id: flows[0].id }) : addFlow())}>
+                  <Icon name="flow" size={18} /> <span className="label">Flows</span>
+                  {flows.length > 0 && <span className="nav-count">{flows.length}</span>}
+                </button>
+                <span className="row-actions">
+                  <button className="icon-btn" title="New flow" onClick={addFlow}>
                   <Icon name="plus" size={15} />
                 </button>
+                </span>
               </div>
               {openFlows && (
                 <ul className="tree">
@@ -584,6 +684,10 @@ export default function App() {
               )}
             </div>
             <span className="grow" />
+            <button className={`top-icon cn-toggle ${consoleOpen ? 'on' : ''}`} title="Console (⌘J)" onClick={() => setConsoleOpen(!consoleOpen)}>
+              <Icon name="terminal" size={18} />
+              {unseenErrors > 0 && <span className="n">{unseenErrors > 99 ? '99+' : unseenErrors}</span>}
+            </button>
             <button className="top-icon" title="Settings (⌘,)" onClick={() => setShowSettings(true)}>
               <Icon name="settings" size={18} />
             </button>
@@ -598,6 +702,8 @@ export default function App() {
               settings={allSettings}
               openDoc={(id) => (setActiveId(id), setView({ kind: 'request' }))}
               openFlow={(id) => setView({ kind: 'flow', id })}
+              consoleFocus={view.focus}
+              toast={flash}
             />
           ) : view.kind === 'flow' && editingFlow ? (
             <FlowView
@@ -610,6 +716,7 @@ export default function App() {
               updateDoc={setDoc}
               openDoc={(id) => (setActiveId(id), setView({ kind: 'request' }))}
               toast={flash}
+              focus={view.focus}
             />
           ) : view.kind === 'session' && editingSession ? (
             <div className="session-page">
@@ -821,6 +928,19 @@ export default function App() {
                 </section>
               </div>
             </>
+          )}
+          {consoleOpen && (
+            <ConsolePanel
+              entries={con.entries}
+              stats={con.stats}
+              height={consoleH}
+              onResize={setConsoleH}
+              onClose={() => setConsoleOpen(false)}
+              onClear={con.clear}
+              onOpen={openEntry}
+              onReplay={replay}
+              toast={flash}
+            />
           )}
         </main>
 

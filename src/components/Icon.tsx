@@ -26,6 +26,9 @@ const PATHS: Record<string, string> = {
   collection: 'M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z',
   home: 'M4 10.5 12 4l8 6.5V20H4zM10 20v-5h4v5',
   chevdown: 'm6 9 6 6 6-6',
+  rest: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3.5 9h17M3.5 15h17M12 3c-2.8 3-2.8 15 0 18M12 3c2.8 3 2.8 15 0 18',
+  graphql: 'M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9zM12 3 4.2 16.5h15.6z',
+  terminal: 'M4 5h16v14H4zM8 10l3 2-3 2M13 15h3',
   user: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21a8 8 0 0 1 16 0',
 };
 

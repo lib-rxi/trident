@@ -17,6 +17,7 @@ import { buildTemplate, emptyMarker, usedMarkers } from '../request';
 import { NO_SESSION, anonymousVariant, toVariant, type Session, type Variant } from '../sessions';
 import { uid, type FuzzResult, type ReqDoc, type Settings } from '../types';
 import { Icon } from './Icon';
+import { consoleLog } from '../console';
 import { KVTable } from './KVTable';
 import { ResponseView, statusClass } from './Results';
 
@@ -29,6 +30,9 @@ interface Props {
   settings: Settings;
   openDoc: (id: string) => void;
   openFlow: (id: string) => void;
+  /** Set by the console's Open button: expand this item's row. */
+  consoleFocus?: { itemId: string; runId: string; nonce: number };
+  toast?: (m: string) => void;
 }
 
 /** Last run per collection, kept across navigation. */
@@ -39,7 +43,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type Who = { label: string; variant: Variant | null | 'own'; color: string };
 
-export function CollectionView({ collection, onChange, docs, flows, sessions, settings, openDoc, openFlow }: Props) {
+export function CollectionView({ collection, onChange, docs, flows, sessions, settings, openDoc, openFlow, consoleFocus, toast }: Props) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [focus, setFocus] = useState<string | null>(null);
   const [run, setRun] = useState<CollectionRun | null>(runCache.get(collection.id) ?? null);
@@ -57,6 +61,19 @@ export function CollectionView({ collection, onChange, docs, flows, sessions, se
     setFocus(null);
     setRun(runCache.get(collection.id) ?? null);
   }, [collection.id]);
+  useEffect(() => {
+    const focus = consoleFocus;
+    if (!focus) return;
+    const r = runCache.get(collection.id);
+    if (!r) return toast?.('That run is no longer in memory.');
+    if (r.id !== focus.runId) toast?.('Showing the latest run of this collection.');
+    const row = r.rows.find((x) => x.itemId === focus.itemId);
+    if (row) {
+      setExpanded(row.key);
+      setTimeout(() => document.querySelector(`[data-row="${row.key}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [consoleFocus?.nonce]);
 
   const set = (patch: Partial<Collection>) => onChange({ ...collection, ...patch });
   const setItem = (id: string, patch: Partial<CollectionItem>) => set({ items: collection.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) });
@@ -169,9 +186,11 @@ export function CollectionView({ collection, onChange, docs, flows, sessions, se
               mode: 'sniper',
               settings,
               variants: [variant],
+              console: { kind: 'collection', label: `${collection.name} · ${row.name}`, collectionId: collection.id, runId, itemId: item.id },
             },
           });
           const ev = evalResult(item.checks, r);
+          if (!ev.ok) consoleLog({ kind: 'collection', label: `${collection.name} · ${row.name}`, collectionId: collection.id, runId, itemId: item.id }, 'error', `${row.name}: ${ev.reason || 'check failed'}`);
           patchRow(row.key, { state: ev.ok ? 'passed' : 'failed', result: r, checks: ev.results, reason: ev.reason, timeMs: r.timeMs });
           if (!ev.ok && collection.stopOnFail) stopAll = true;
         } else {
@@ -179,7 +198,14 @@ export function CollectionView({ collection, onChange, docs, flows, sessions, se
           if (!flow) throw new Error('This flow was deleted');
           const steps = buildSteps(flow, docs, sessions).map((s) => ({ ...s, variant: withVars(w.variant === 'own' ? s.variant : w.variant) }));
           const events = await invoke<{ nodeId: string; state: string; result: FuzzResult | null; error: string | null }[]>('run_flow_collect', {
-            job: { runId, steps, settings: { ...settings, bodyPreviewBytes: Math.max(settings.bodyPreviewBytes, 8 * 1024 * 1024) }, only: null, seed: {} },
+            job: {
+              runId,
+              steps,
+              settings: { ...settings, bodyPreviewBytes: Math.max(settings.bodyPreviewBytes, 8 * 1024 * 1024) },
+              only: null,
+              seed: {},
+              console: { kind: 'collection', label: `${collection.name} · ${row.name}`, collectionId: collection.id, runId, itemId: item.id, flowId: flow.id },
+            },
           });
           const outcomes: FlowStepOutcome[] = events.map((e) => ({
             nodeId: e.nodeId,
@@ -483,7 +509,7 @@ export function CollectionView({ collection, onChange, docs, flows, sessions, se
               <tbody>
                 {run.rows.map((r) => (
                   <Fragment key={r.key}>
-                    <tr className={expanded === r.key ? 'sel' : ''} onClick={() => setExpanded(expanded === r.key ? null : r.key)}>
+                    <tr data-row={r.key} className={expanded === r.key ? 'sel' : ''} onClick={() => setExpanded(expanded === r.key ? null : r.key)}>
                       <td>
                         <StateIcon state={r.state} />
                       </td>
