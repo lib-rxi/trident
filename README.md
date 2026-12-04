@@ -62,6 +62,15 @@ Intercepting proxies are great for watching traffic, and CLI fuzzers are great f
 - **Checks** per request: status is or is in (`2xx`), body contains or doesn't contain, JSON path equals or exists, faster than N ms. A flow passes when every step succeeds.
 - A run report with pass/fail per item and session. Expand any row for its checks and the full response, step by step for flows.
 
+**Console: monitoring and logs**
+- A live log of every request Trident sends: one-off sends, fuzz runs, flow steps and collection runs. Open it with ⌘J.
+- A monitoring strip with req/s, p50/p95 latency, error rate and status mix.
+- Fuzz runs collapse into one live row. Flow runs are groups showing each step and the values passed between them.
+- Click an entry for its summary, timing (TTFB vs download), response, exact request and cURL. Replay it or copy it.
+- **Open** jumps back to where the entry came from: the request editor with that response, the flow canvas with that run, the collection report or the fuzz results.
+
+<p align="center"><img src="docs/images/console.png" alt="Trident console" width="900" /></p>
+
 **Throttling and results**
 - Set concurrency, a global delay between requests, random jitter, timeouts and a cap on requests per run. It backs off automatically on `429` (honouring `Retry-After`) and can route through a proxy (Burp, ZAP, mitmproxy).
 - **Live summary:** progress and req/s, status-code breakdown, response-length clusters with unique lengths flagged, and min/avg/p95/max timing.
@@ -115,6 +124,7 @@ There's a full walkthrough with examples in [docs/USAGE.md](docs/USAGE.md).
 | ⌘/Ctrl ↵ | Send once |
 | ⌘/Ctrl ⇧ ↵ | Start fuzzing |
 | ⌘/Ctrl B | Collapse / expand sidebar |
+| ⌘/Ctrl J | Open / close the console |
 | ⌘/Ctrl , | Settings |
 
 ## Project layout
@@ -122,7 +132,8 @@ There's a full walkthrough with examples in [docs/USAGE.md](docs/USAGE.md).
 ```
 src-tauri/src/engine.rs   Rust engine: payload generation, §marker§ substitution,
                           sessions, throttling, HTTP (reqwest + tokio)
-src-tauri/src/lib.rs      Tauri commands: start_fuzz, stop_fuzz, send_once
+src-tauri/src/console.rs  console log: bounded history of requests, runs and logs
+src-tauri/src/lib.rs      Tauri commands: start_fuzz, stop_fuzz, send_once, console_*
 src/                      React + TypeScript UI
   components/             editor, GraphQL, fuzz, sessions, results, settings
   sessions.ts             token types, JWT decode, paste detection
