@@ -1,58 +1,133 @@
-# Trident
+<p align="center">
+  <img src="assets/logo/trident-logo-dark.png" width="96" alt="Trident logo" />
+</p>
 
-An Intruder-style fuzzer for REST and GraphQL APIs, with a Bruno-like request editor.
-It's a desktop app: a Rust engine (Tauri 2 + reqwest + tokio) with a React UI.
+<h1 align="center">Trident</h1>
 
-> Only fuzz systems you own or are authorized to test.
+<p align="center">
+  A desktop API fuzzer for REST and GraphQL: mark any part of a request, feed it payloads, send it as several identities, and read the results at a glance.
+</p>
+
+<p align="center">
+  <img alt="Rust" src="https://img.shields.io/badge/engine-Rust-dea584">
+  <img alt="Tauri 2" src="https://img.shields.io/badge/app-Tauri%202-24c8db">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue">
+  <img alt="Platforms" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey">
+</p>
+
+<p align="center">
+  <img src="docs/screenshot.png" alt="Trident main window" width="900" />
+</p>
+
+> **Authorized use only.** Trident sends real traffic. Only point it at systems you own or have written permission to test (your own apps, a pentest engagement, or a bug-bounty programme whose rules allow automated testing). See [SECURITY.md](SECURITY.md).
+
+## Why
+
+Intercepting proxies are great for watching traffic, and CLI fuzzers are great for speed. Trident sits between them. It gives you a proper request editor for REST and GraphQL with Intruder-style payload positions, plus built-in support for testing the same requests as several users. That last part is how most access-control bugs (IDOR, BOLA, privilege escalation) get found.
 
 ## Features
 
-- **Request editor**: method, URL, query params, headers and body (JSON, GraphQL, form, XML or text). Requests are saved locally in the sidebar.
-- **GraphQL**: fetches the schema by introspection, using your headers so auth works. You get autocomplete in the query editor, an SDL view, and a field list. Click a field to generate a full operation with a variables skeleton, at a depth you choose.
-- **Auto headers**: User-Agent presets (Chrome, Firefox, Safari, mobile, curl, OkHttp, custom), Accept, Accept-Language, Accept-Encoding, and a Content-Type matched to the body type. Optionally adds browser fetch headers (Origin, Referer, `sec-ch-ua*`, `sec-fetch-*`). Any header you set yourself overrides the auto one.
-- **Fuzz variables**: select text anywhere (URL, param, header name or value, body, GraphQL query or variables) and press **Mark §** or `⌘/Ctrl ⇧ M`. You can also type `§name§` directly.
-  - Each variable has a default value, an encoding (auto by location, raw, URL, JSON-escape, base64) and its own payload list.
-  - Payloads come from a text area (one per line), a wordlist file, built-in lists, or a number-range generator.
-- **Sessions**: named identities that requests are sent as. Each one has a token type: Bearer (with a JWT decoder that shows claims and expiry), Cookie, API key (header or query), Basic, or Custom.
-  - Paste a JWT, an `Authorization:`, `Cookie:` or `Set-Cookie:` header, or a whole DevTools "Copy as cURL" command, and the session fills itself in.
-  - Sessions can add extra headers (CSRF, tenant) and `{{variables}}`, which you can use anywhere in a request. `{{token}}` and `{{session}}` are always available.
-  - Pick a session per request, or have a fuzz run repeat every payload as several sessions (anonymous included). A status-by-session table then shows broken access control at a glance.
-  - **To session** on any response copies a token (JSON path), a header or Set-Cookie into a session, e.g. right after a login call.
-- **Attack modes**: Sniper, Battering ram, Pitchfork and Cluster bomb. The request count is shown before you start.
-- **Throttle** (Settings, `⌘/Ctrl ,`): concurrency, a global delay between requests, random jitter, timeout, a cap on requests per run, and automatic back-off on 429 (honours `Retry-After`). Also covers the proxy (Burp/ZAP), redirects and invalid TLS.
-- **Results summary**: live progress and req/s, status-code breakdown, length clusters with unique-length rows highlighted as anomalies, and min/avg/p95/max timing. Results go in a sortable, filterable table. Click a row to see the full request and response. Copy the results as CSV.
+**Request editor**
+- REST and GraphQL in one place: method, URL, query params, headers, and JSON, GraphQL, form, XML or raw bodies.
+- **GraphQL schema tools:** introspect the endpoint (using your auth), get autocomplete, browse the SDL, and click any query or mutation to generate a full operation with a variables skeleton.
+- **Realistic headers:** pick a client (Chrome, Firefox, Safari, mobile, curl, OkHttp) and Trident adds a matching `User-Agent`, `Accept*` and `Content-Type`. Optionally it adds browser fetch headers too (`Origin`, `Referer`, `sec-ch-ua*`, `sec-fetch-*`).
 
-## Shortcuts
+**Fuzzing**
+- Select any text in the URL, a param, a header or the body and press **Mark** (⌘⇧M) to turn it into a `§variable§`.
+- Four attack modes: **Sniper**, **Battering ram**, **Pitchfork** and **Cluster bomb**.
+- Payloads come from a text box, a wordlist file, built-in lists (SQLi, XSS, path traversal, integer edges, type confusion…) or a number-range generator.
+- Encoding is chosen by location (URL-encode in the URL, JSON-escape in JSON bodies), or set it to raw, URL, JSON or Base64 per variable.
+
+**Sessions and authorization testing**
+- Sessions are named identities. Each one has a token type: **Bearer** (with a JWT decoder showing claims and expiry), **Cookie**, **API key** (header or query), **Basic** or **Custom** headers.
+- Paste a JWT, an `Authorization:`, `Cookie:` or `Set-Cookie:` line, or a whole DevTools "Copy as cURL", and the session fills itself in.
+- `{{variables}}` per session (e.g. `{{userId}}`) work anywhere in a request.
+- **Run as:** send every payload once per session, anonymous included. A status-by-session table shows where a low-privilege user gets the same answer as an admin.
+- **To session:** pull a token, header or Set-Cookie out of any response (e.g. a login call) straight into a session.
+
+**Throttling and results**
+- Set concurrency, a global delay between requests, random jitter, timeouts and a cap on requests per run. It backs off automatically on `429` (honouring `Retry-After`) and can route through a proxy (Burp, ZAP, mitmproxy).
+- **Live summary:** progress and req/s, status-code breakdown, response-length clusters with unique lengths flagged, and min/avg/p95/max timing.
+- Results go in a sortable, filterable table with a full request and response view for each row. Copy them as CSV.
+
+## Install
+
+Prebuilt binaries aren't published yet, so build from source. It takes a few minutes the first time.
+
+**Requirements**
+- [Rust](https://rustup.rs) (stable)
+- [Node.js](https://nodejs.org) 18 or newer
+- The [Tauri system dependencies](https://tauri.app/start/prerequisites/) for your OS (Xcode Command Line Tools on macOS, WebView2 on Windows, `webkit2gtk` on Linux)
+
+```bash
+git clone https://github.com/lib-rxi/trident.git
+cd trident
+npm install
+```
+
+Run it in development mode:
+
+```bash
+npm run tauri dev
+```
+
+Build an installable app (`.dmg`/`.app`, `.msi`/`.exe`, `.deb`/`.AppImage`):
+
+```bash
+npm run tauri build
+```
+
+The bundle ends up in `src-tauri/target/release/bundle/`. On macOS the build is unsigned, so right-click → **Open** the first time.
+
+## Quick start
+
+1. **Make a request.** Click **+** next to *Requests* in the sidebar, enter the URL and press **Send** (⌘↵) to check it works.
+2. **Mark what to fuzz.** Select part of the URL, a header value or the body and press **Mark** (⌘⇧M). It becomes `§p1§`.
+3. **Add payloads.** Open the **Fuzz** tab, choose a mode, and paste values, load a wordlist or add a built-in list.
+4. **(Optional) Add identities.** Create sessions under *Sessions*, then pick them under **Run as** in the Fuzz tab.
+5. **Set the pace.** Open ⚙ Settings (⌘,) and choose concurrency and delay that the target and its rules allow.
+6. **Fuzz.** Press **Fuzz** (⌘⇧↵). Click status chips or length clusters to filter, and click a row to inspect it.
+
+There's a full walkthrough with examples in [docs/USAGE.md](docs/USAGE.md).
+
+## Keyboard shortcuts
 
 | Keys | Action |
 |---|---|
-| `⌘/Ctrl ⇧ M` | Mark the selection as a fuzz variable |
-| `⌘/Ctrl ↵` | Send once (defaults) |
-| `⌘/Ctrl ⇧ ↵` | Start fuzzing |
-| `⌘/Ctrl ,` | Settings |
+| ⌘/Ctrl ⇧ M | Mark selection as a fuzz variable |
+| ⌘/Ctrl ↵ | Send once |
+| ⌘/Ctrl ⇧ ↵ | Start fuzzing |
+| ⌘/Ctrl B | Collapse / expand sidebar |
+| ⌘/Ctrl , | Settings |
 
-## Develop
+## Project layout
 
-Requirements: Rust (stable), Node 18+, and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your OS.
+```
+src-tauri/src/engine.rs   Rust engine: payload generation, §marker§ substitution,
+                          sessions, throttling, HTTP (reqwest + tokio)
+src-tauri/src/lib.rs      Tauri commands: start_fuzz, stop_fuzz, send_once
+src/                      React + TypeScript UI
+  components/             editor, GraphQL, fuzz, sessions, results, settings
+  sessions.ts             token types, JWT decode, paste detection
+  graphql.ts              introspection and operation generator
+  headers.ts              client presets and auto headers
+docs/USAGE.md             detailed usage guide
+```
+
+Run the engine tests with:
 
 ```bash
-npm install
-npm run tauri dev      # run the app
-npm run tauri build    # build a release bundle
 cd src-tauri && cargo test
 ```
 
-## Layout
+## Data and privacy
 
-```
-src-tauri/src/engine.rs   payload generation, §marker§ substitution, throttle, HTTP
-src-tauri/src/lib.rs      Tauri commands: start_fuzz, stop_fuzz, send_once
-src/App.tsx               main layout and state
-src/components/           editor, GraphQL panel, fuzz panel, results, settings
-src/headers.ts            auto header / UA presets
-src/graphql.ts            introspection + operation generator
-```
+Trident has no telemetry and no accounts. Requests, sessions (including tokens) and settings are stored only in the app's local storage on your machine. Traffic goes straight from the app to the target, or through the proxy you configure.
+
+## Contributing
+
+Issues and pull requests are welcome. Please keep changes focused, run `npm run build` and `cargo test` before opening a PR, and never include real credentials or target data in issues.
 
 ## License
 
-MIT
+[MIT](LICENSE) © lib-rxi
