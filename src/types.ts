@@ -81,6 +81,7 @@ export interface FuzzResult {
   words: number;
   lines: number;
   timeMs: number;
+  ttfbMs?: number;
   contentType: string | null;
   headers: [string, string][];
   body: string;

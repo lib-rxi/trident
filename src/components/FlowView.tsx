@@ -62,10 +62,17 @@ interface Props {
   updateDoc: (d: ReqDoc) => void;
   openDoc: (id: string) => void;
   toast: (m: string) => void;
+  /** Set by the console's Open button: load the cached run and select this node. */
+  focus?: { nodeId: string | null; nonce: number };
 }
 
 /** Last run per flow, kept across navigation (not persisted). */
 const runCache = new Map<string, { steps: Record<string, StepState>; order: string[] }>();
+
+/** Puts a past run (rebuilt from the console) where the canvas will pick it up. */
+export function primeFlowRun(flowId: string, steps: Record<string, StepState>, order: string[]) {
+  runCache.set(flowId, { steps, order });
+}
 
 const COMMON_HEADERS = ['Authorization', 'Cookie', 'X-Api-Key', 'X-CSRF-Token', 'X-Auth-Token', 'X-Tenant-Id', 'X-Request-Id'];
 
@@ -579,7 +586,7 @@ function EdgeInspector({ flow, edge, docs, steps, commit, remove }: { flow: Flow
 // ----------------------------------------------------------------- canvas
 
 function Canvas(props: Props) {
-  const { flow, onChange, docs, sessions, settings, addDocs, updateDoc, openDoc, toast } = props;
+  const { flow, onChange, docs, sessions, settings, addDocs, updateDoc, openDoc, toast, focus } = props;
   const rf = useReactFlow();
   const wrapRef = useRef<HTMLDivElement>(null);
   const [sel, setSel] = useState<{ kind: 'node' | 'edge'; id: string } | null>(null);
@@ -600,6 +607,22 @@ function Canvas(props: Props) {
   useEffect(() => {
     runCache.set(flow.id, { steps, order });
   }, [flow.id, steps, order]);
+  useEffect(() => {
+    if (!focus) return;
+    const c = runCache.get(flow.id);
+    if (c) {
+      setSteps(c.steps);
+      setOrder(c.order);
+    }
+    setDrawerOpen(true);
+    if (focus.nodeId) {
+      setSel({ kind: 'node', id: focus.nodeId });
+      setFocusStep(focus.nodeId);
+      const n = flowRef.current.nodes.find((x) => x.id === focus.nodeId);
+      if (n) setTimeout(() => rf.setCenter(n.x + 120, n.y + 60, { zoom: rf.getZoom(), duration: 400 }), 60);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus?.nonce]);
 
   const commit = useCallback(
     (next: Flow, record = true) => {
@@ -665,6 +688,7 @@ function Canvas(props: Props) {
           settings: { ...settings, bodyPreviewBytes: Math.max(settings.bodyPreviewBytes, 8 * 1024 * 1024) },
           only: only ?? null,
           seed: only ? Object.fromEntries(Object.entries(steps).map(([k, v]) => [k, v.outputs ?? {}])) : {},
+          console: { kind: 'flow', label: only ? `${flow.name} · ${docs.find((d) => d.id === flow.nodes.find((n) => n.id === only)?.docId)?.name ?? 'step'}` : flow.name, flowId: flow.id, runId },
         },
       });
     } catch (e) {
