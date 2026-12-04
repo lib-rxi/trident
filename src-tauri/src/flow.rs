@@ -328,22 +328,11 @@ fn dummy_settings() -> Settings {
     }
 }
 
-pub async fn run(app: AppHandle, job: FlowJob, cancel: Arc<AtomicBool>) {
-    let done = |cancelled: bool, error: Option<String>| FlowDone { run_id: job.run_id.clone(), cancelled, error };
-    let order = match order(&job.steps) {
-        Ok(o) => o,
-        Err(e) => {
-            let _ = app.emit("flow://done", done(false, Some(e)));
-            return;
-        }
-    };
-    let client = match engine::build_client(&job.settings) {
-        Ok(c) => c,
-        Err(e) => {
-            let _ = app.emit("flow://done", done(false, Some(e)));
-            return;
-        }
-    };
+/// Runs the steps in dependency order, reporting each step through `on`.
+/// Returns whether the run was cancelled.
+pub async fn execute<F: FnMut(StepEvent)>(job: &FlowJob, cancel: &AtomicBool, mut on: F) -> Result<bool, String> {
+    let order = order(&job.steps)?;
+    let client = engine::build_client(&job.settings)?;
     let names: HashMap<String, String> = job.steps.iter().map(|s| (s.id.clone(), s.name.clone())).collect();
     let mut outputs = job.seed.clone();
     let mut first = true;
@@ -351,8 +340,7 @@ pub async fn run(app: AppHandle, job: FlowJob, cancel: Arc<AtomicBool>) {
     for i in order {
         let step = &job.steps[i];
         if cancel.load(Ordering::Relaxed) {
-            let _ = app.emit("flow://done", done(true, None));
-            return;
+            return Ok(true);
         }
         if let Some(only) = &job.only {
             if &step.id != only {
@@ -370,14 +358,14 @@ pub async fn run(app: AppHandle, job: FlowJob, cancel: Arc<AtomicBool>) {
         };
         if step.disabled {
             outputs.remove(&step.id);
-            emit_step(&app, ev("skipped", None, BTreeMap::new(), BTreeMap::new(), Some("Disabled".into())));
+            on(ev("skipped", None, BTreeMap::new(), BTreeMap::new(), Some("Disabled".into())));
             continue;
         }
         let (mut fj, applied) = match prepare(step, &outputs, &names) {
             Ok(x) => x,
             Err(e) => {
                 outputs.remove(&step.id);
-                emit_step(&app, ev("failed", None, BTreeMap::new(), BTreeMap::new(), Some(e)));
+                on(ev("failed", None, BTreeMap::new(), BTreeMap::new(), Some(e)));
                 continue;
             }
         };
@@ -387,7 +375,7 @@ pub async fn run(app: AppHandle, job: FlowJob, cancel: Arc<AtomicBool>) {
             tokio::time::sleep(Duration::from_millis(job.settings.delay_ms)).await;
         }
         first = false;
-        emit_step(&app, ev("running", None, BTreeMap::new(), applied.clone(), None));
+        on(ev("running", None, BTreeMap::new(), applied.clone(), None));
 
         let defaults = fj.markers.iter().map(|m| (m.name.clone(), m.default.clone())).collect();
         let r = engine::send(&client, &fj, 0, defaults, fj.variants.first()).await;
@@ -395,9 +383,32 @@ pub async fn run(app: AppHandle, job: FlowJob, cancel: Arc<AtomicBool>) {
         let error = r.error.clone().or_else(|| graphql_error(&r.body).map(|m| format!("GraphQL: {m}")));
         let failed = error.is_some() || r.status.map_or(true, |s| s >= 400);
         outputs.insert(step.id.clone(), outs.clone());
-        emit_step(&app, ev(if failed { "failed" } else { "done" }, Some(r), outs, applied, error));
+        on(ev(if failed { "failed" } else { "done" }, Some(r), outs, applied, error));
     }
-    let _ = app.emit("flow://done", done(cancel.load(Ordering::Relaxed), None));
+    Ok(cancel.load(Ordering::Relaxed))
+}
+
+/// Runs a flow in the background, streaming `flow://step` and `flow://done`.
+pub async fn run(app: AppHandle, job: FlowJob, cancel: Arc<AtomicBool>) {
+    let res = execute(&job, &cancel, |ev| emit_step(&app, ev)).await;
+    let (cancelled, error) = match res {
+        Ok(c) => (c, None),
+        Err(e) => (false, Some(e)),
+    };
+    let _ = app.emit("flow://done", FlowDone { run_id: job.run_id.clone(), cancelled, error });
+}
+
+/// Runs a flow to completion and returns the final state of every step
+/// (used by collection runs, which wait for each item in turn).
+pub async fn run_collect(job: FlowJob, cancel: Arc<AtomicBool>) -> Result<Vec<StepEvent>, String> {
+    let mut events: Vec<StepEvent> = Vec::new();
+    execute(&job, &cancel, |ev| {
+        if ev.state != "running" {
+            events.push(ev);
+        }
+    })
+    .await?;
+    Ok(events)
 }
 
 #[cfg(test)]

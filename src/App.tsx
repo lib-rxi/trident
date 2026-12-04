@@ -4,6 +4,7 @@ import type { GraphQLSchema } from 'graphql';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import markUrl from './assets/mark.png';
 import { CodeEditor } from './components/CodeEditor';
+import { CollectionView } from './components/CollectionView';
 import { FlowView } from './components/FlowView';
 import { FuzzPanel } from './components/FuzzPanel';
 import { GraphqlPanel } from './components/GraphqlPanel';
@@ -13,6 +14,7 @@ import { Results, ResponseView, type RunState } from './components/Results';
 import { SessionEditor } from './components/SessionsView';
 import { SettingsModal } from './components/SettingsModal';
 import { SessionsCtx } from './ctx';
+import { newCollection, newItem, type Collection } from './collections';
 import { newFlow, type Flow } from './flows';
 import { introspectionBody, schemaFromResponse } from './graphql';
 import { autoHeaders, UA_PRESETS } from './headers';
@@ -52,7 +54,7 @@ const BODY_KINDS: { id: BodyKind; label: string }[] = [
 ];
 
 type ReqTab = 'params' | 'headers' | 'body' | 'fuzz';
-type View = { kind: 'request' } | { kind: 'session'; id: string } | { kind: 'flow'; id: string };
+type View = { kind: 'request' } | { kind: 'session'; id: string } | { kind: 'flow'; id: string } | { kind: 'collection'; id: string };
 
 function graphqlStarter(): ReqDoc {
   return {
@@ -79,6 +81,9 @@ export default function App() {
   const [sessions, setSessions] = usePersisted<Session[]>('trident.sessions', () => []);
   const [flows, setFlows] = usePersisted<Flow[]>('trident.flows', () => []);
   const [openFlows, setOpenFlows] = useState(true);
+  const [collections, setCollections] = usePersisted<Collection[]>('trident.collections', () => []);
+  const [openColls, setOpenColls] = useState(true);
+  const [collDrop, setCollDrop] = useState<string | null>(null);
   const [settings, setSettings] = usePersisted<Settings>('trident.settings', () => DEFAULT_SETTINGS);
   const [query, setQuery] = useState('');
   const [openReq, setOpenReq] = useState(true);
@@ -269,6 +274,24 @@ export default function App() {
     setOpenFlows(true);
     setView({ kind: 'flow', id: f.id });
   };
+  const editingColl = view.kind === 'collection' ? collections.find((c) => c.id === view.id) : undefined;
+  const addCollection = () => {
+    const c = newCollection(`Collection ${collections.length + 1}`);
+    setCollections([...collections, c]);
+    setOpenColls(true);
+    setView({ kind: 'collection', id: c.id });
+  };
+  const updateCollection = useCallback((c: Collection) => setCollections((all) => all.map((x) => (x.id === c.id ? c : x))), [setCollections]);
+  /** Drop a dragged request or flow onto a collection in the sidebar. */
+  const dropOnCollection = (e: React.DragEvent, c: Collection) => {
+    setCollDrop(null);
+    const doc = e.dataTransfer.getData('application/trident-doc');
+    const fl = e.dataTransfer.getData('application/trident-flow');
+    if (!doc && !fl) return;
+    e.preventDefault();
+    updateCollection({ ...c, items: [...c.items, doc ? newItem('request', doc) : newItem('flow', fl)] });
+    flash(`Added to ${c.name}`);
+  };
   const updateFlow = useCallback((f: Flow) => setFlows((all) => all.map((x) => (x.id === f.id ? f : x))), [setFlows]);
 
   return (
@@ -305,6 +328,14 @@ export default function App() {
           </label>
 
           <nav className="nav">
+            <button
+              className={view.kind === 'collection' ? 'on' : ''}
+              title="Collections"
+              onClick={() => (collections.length ? setView({ kind: 'collection', id: collections[0].id }) : addCollection())}
+            >
+              <Icon name="collection" size={18} /> <span className="label">Collections</span>
+              {collections.length > 0 && <span className="nav-count">{collections.length}</span>}
+            </button>
             <button className={view.kind === 'request' ? 'on' : ''} title="Requests" onClick={() => setView({ kind: 'request' })}>
               <Icon name="requests" size={18} /> <span className="label">Requests</span>
             </button>
@@ -329,6 +360,61 @@ export default function App() {
           <div className="side-scroll">
             <div className="section">
               <div className="section-head">
+                <button className="section-toggle" onClick={() => setOpenColls(!openColls)}>
+                  <Icon name={openColls ? 'chevdown' : 'chevron'} size={14} /> Collections
+                </button>
+                <button className="icon-btn" title="New collection" onClick={addCollection}>
+                  <Icon name="plus" size={15} />
+                </button>
+              </div>
+              {openColls && (
+                <ul className="tree">
+                  {collections.length === 0 && (
+                    <li className="tree-empty" onClick={addCollection}>
+                      <Icon name="plus" size={14} /> Group requests and flows
+                    </li>
+                  )}
+                  {collections
+                    .filter((c) => !query || c.name.toLowerCase().includes(query.toLowerCase()))
+                    .map((c) => (
+                      <li
+                        key={c.id}
+                        className={`${view.kind === 'collection' && view.id === c.id ? 'on' : ''} ${collDrop === c.id ? 'drop-target' : ''}`}
+                        onClick={() => setView({ kind: 'collection', id: c.id })}
+                        onDragOver={(e) => {
+                          if (e.dataTransfer.types.includes('application/trident-doc') || e.dataTransfer.types.includes('application/trident-flow')) {
+                            e.preventDefault();
+                            setCollDrop(c.id);
+                          }
+                        }}
+                        onDragLeave={() => setCollDrop(null)}
+                        onDrop={(e) => dropOnCollection(e, c)}
+                        title="Drop requests or flows here to add them"
+                      >
+                        <Icon name="collection" size={14} />
+                        <span className="tree-name">{c.name}</span>
+                        <span className="tree-meta">{c.items.length}</span>
+                        <span className="li-actions">
+                          <button
+                            className="icon-btn"
+                            title="Delete collection"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!confirm(`Delete collection "${c.name}"? Its requests and flows are kept.`)) return;
+                              setCollections(collections.filter((x) => x.id !== c.id));
+                              if (view.kind === 'collection' && view.id === c.id) setView({ kind: 'request' });
+                            }}
+                          >
+                            <Icon name="trash" size={13} />
+                          </button>
+                        </span>
+                      </li>
+                    ))}
+                </ul>
+              )}
+            </div>
+            <div className="section">
+              <div className="section-head">
                 <button className="section-toggle" onClick={() => setOpenReq(!openReq)}>
                   <Icon name={openReq ? 'chevdown' : 'chevron'} size={14} /> Requests
                 </button>
@@ -351,7 +437,7 @@ export default function App() {
                           e.dataTransfer.setData('application/trident-doc', d.id);
                           e.dataTransfer.effectAllowed = 'copy';
                         }}
-                        title={view.kind === 'flow' ? 'Drag onto the canvas to add it to the flow' : undefined}
+                        title="Drag onto a flow canvas or a collection"
                         className={d.id === doc.id && view.kind === 'request' ? 'on' : ''}
                         onClick={() => (setActiveId(d.id), setView({ kind: 'request' }))}
                       >
@@ -425,7 +511,16 @@ export default function App() {
                   {flows
                     .filter((f) => !query || f.name.toLowerCase().includes(query.toLowerCase()))
                     .map((f) => (
-                      <li key={f.id} className={view.kind === 'flow' && view.id === f.id ? 'on' : ''} onClick={() => setView({ kind: 'flow', id: f.id })}>
+                      <li
+                        key={f.id}
+                        draggable
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData('application/trident-flow', f.id);
+                          e.dataTransfer.effectAllowed = 'copy';
+                        }}
+                        className={view.kind === 'flow' && view.id === f.id ? 'on' : ''}
+                        onClick={() => setView({ kind: 'flow', id: f.id })}
+                      >
                         <Icon name="flow" size={14} />
                         <span className="tree-name">{f.name}</span>
                         <span className="tree-meta">{f.nodes.length}</span>
@@ -462,7 +557,13 @@ export default function App() {
             <div className="crumbs">
               <Icon name="home" size={16} />
               <Icon name="chevron" size={13} />
-              {view.kind === 'flow' && editingFlow ? (
+              {view.kind === 'collection' && editingColl ? (
+                <>
+                  <span>Collections</span>
+                  <Icon name="chevron" size={13} />
+                  <input className="crumb-input" value={editingColl.name} spellCheck={false} onChange={(e) => updateCollection({ ...editingColl, name: e.target.value })} />
+                </>
+              ) : view.kind === 'flow' && editingFlow ? (
                 <>
                   <span>Flows</span>
                   <Icon name="chevron" size={13} />
@@ -487,7 +588,18 @@ export default function App() {
               <Icon name="settings" size={18} />
             </button>
           </div>
-          {view.kind === 'flow' && editingFlow ? (
+          {view.kind === 'collection' && editingColl ? (
+            <CollectionView
+              collection={editingColl}
+              onChange={updateCollection}
+              docs={docs}
+              flows={flows}
+              sessions={sessions}
+              settings={allSettings}
+              openDoc={(id) => (setActiveId(id), setView({ kind: 'request' }))}
+              openFlow={(id) => setView({ kind: 'flow', id })}
+            />
+          ) : view.kind === 'flow' && editingFlow ? (
             <FlowView
               flow={editingFlow}
               onChange={updateFlow}

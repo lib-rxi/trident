@@ -54,6 +54,14 @@ Intercepting proxies are great for watching traffic, and CLI fuzzers are great f
 - **Run flow** or **Run step**, with live status on each node, the values shown on each wire, and a run timeline with the full request and response for every step.
 - Templates: *Login → use token*, *IDOR check*, *REST login → GraphQL query*.
 
+**Collections: save and re-run**
+- Group requests and flows into collections. Items are links, so edits show up everywhere.
+- **Run collection**, run a ticked selection, or run a single item. Drag to reorder, and switch items off to skip them.
+- **Run as** several sessions (anonymous included) to sweep a whole API for authorization bugs.
+- Collection `{{variables}}` (e.g. `{{baseUrl}}`) and a **stop on first failure** option.
+- **Checks** per request: status is or is in (`2xx`), body contains or doesn't contain, JSON path equals or exists, faster than N ms. A flow passes when every step succeeds.
+- A run report with pass/fail per item and session. Expand any row for its checks and the full response, step by step for flows.
+
 **Throttling and results**
 - Set concurrency, a global delay between requests, random jitter, timeouts and a cap on requests per run. It backs off automatically on `429` (honouring `Retry-After`) and can route through a proxy (Burp, ZAP, mitmproxy).
 - **Live summary:** progress and req/s, status-code breakdown, response-length clusters with unique lengths flagged, and min/avg/p95/max timing.

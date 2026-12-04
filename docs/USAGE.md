@@ -174,7 +174,47 @@ Each wire can add a **prefix** or **suffix** and **URL** or **Base64** encoding.
 
 ---
 
-## 6. Authorization testing recipe (IDOR / BOLA)
+## 6. Collections
+
+Collections group requests and flows so you can re-run them together. Open **Collections** in the sidebar and click **+**.
+
+### Adding items
+- Drag a request or flow from the sidebar onto the collection page, or onto the collection's name in the sidebar.
+- Or press **Add** on the collection page and search.
+- Items are links: editing the request or flow updates it in every collection. Removing an item (×) never deletes the request or flow.
+- Drag rows by the ⋮⋮ handle to reorder them. The switch on each row includes or skips it in **Run collection**.
+
+### Running
+- **Run collection** runs every switched-on item, top to bottom, waiting the Settings delay between items.
+- Tick items and press **Run N selected**, or press ▶ on a single row.
+- **Stop** ends the run after the current item.
+
+### Run as
+Under **Run as**, pick sessions (and **anonymous**). Every item then runs once per session, and the sessions replace each request's own one. With none picked, each request uses its own session. Running every endpoint as admin, user and anonymous is a quick authorization sweep.
+
+### Variables
+Collection variables work as `{{name}}` in every item, e.g. `{{baseUrl}}` in URLs. A session variable with the same name takes priority.
+
+### Checks
+Select a request in the collection to add checks. An item passes only if all of them pass.
+
+| Check | Example |
+|---|---|
+| Status is | `200` |
+| Status is in | `2xx`, `4xx` |
+| Body contains / doesn't contain | `"ok":true`, `error` |
+| JSON path equals | `data.user.role` = `admin` |
+| JSON path exists | `data.token` |
+| Faster than (ms) | `1000` |
+
+Without checks, a request passes when it answers with a status below 400. A flow passes when every enabled step succeeds.
+
+### The report
+The bar at the top shows passed, failed and skipped counts and the total time. Each row of the report is one item run as one session. Click it to see its check results and the full response, or, for a flow, each step's response. The dots next to each item show its latest result per session.
+
+---
+
+## 7. Authorization testing recipe (IDOR / BOLA)
 
 1. Create two sessions, **alice** and **bob**, by pasting each user's token.
 2. Request an object that belongs to alice, e.g. `GET /api/orders/§id§`.
@@ -186,7 +226,7 @@ Each wire can add a **prefix** or **suffix** and **URL** or **Base64** encoding.
 
 ---
 
-## 7. Throttling and network (Settings, ⌘,)
+## 8. Throttling and network (Settings, ⌘,)
 
 | Setting | Meaning |
 |---|---|
@@ -205,7 +245,7 @@ Start slow, and raise the rate only as far as the target and your rules of engag
 
 ---
 
-## 8. Reading results
+## 9. Reading results
 
 - **Status codes:** click a chip to filter. The colour bar shows the mix.
 - **Response length:** the most common lengths are listed, and lengths seen only once are flagged in amber. Those are usually the interesting responses.
@@ -215,6 +255,6 @@ Start slow, and raise the rate only as far as the target and your rules of engag
 
 ---
 
-## 9. Where data lives
+## 10. Where data lives
 
 Everything (requests, sessions and their tokens, settings) is kept in the app's local storage on your machine. Nothing is sent anywhere except the requests you fire. To wipe it, delete the app's data directory or remove the sessions in the UI.

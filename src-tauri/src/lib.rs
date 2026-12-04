@@ -58,6 +58,16 @@ fn run_flow(app: tauri::AppHandle, state: tauri::State<'_, AppState>, job: flow:
     Ok(())
 }
 
+/// Runs a flow and waits for it, returning every step's result.
+#[tauri::command]
+async fn run_flow_collect(state: tauri::State<'_, AppState>, job: flow::FlowJob) -> Result<Vec<flow::StepEvent>, String> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Some(prev) = state.flow_cancel.lock().unwrap().replace(cancel.clone()) {
+        prev.store(true, Ordering::SeqCst);
+    }
+    flow::run_collect(job, cancel).await
+}
+
 #[tauri::command]
 fn stop_flow(state: tauri::State<'_, AppState>) {
     if let Some(c) = state.flow_cancel.lock().unwrap().take() {
@@ -69,7 +79,7 @@ fn stop_flow(state: tauri::State<'_, AppState>) {
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![start_fuzz, stop_fuzz, send_once, run_flow, stop_flow])
+        .invoke_handler(tauri::generate_handler![start_fuzz, stop_fuzz, send_once, run_flow, run_flow_collect, stop_flow])
         .run(tauri::generate_context!())
         .expect("error while running trident");
 }
