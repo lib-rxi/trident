@@ -4,6 +4,7 @@ import type { GraphQLSchema } from 'graphql';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import markUrl from './assets/mark.png';
 import { CodeEditor } from './components/CodeEditor';
+import { FlowView } from './components/FlowView';
 import { FuzzPanel } from './components/FuzzPanel';
 import { GraphqlPanel } from './components/GraphqlPanel';
 import { Icon } from './components/Icon';
@@ -12,6 +13,7 @@ import { Results, ResponseView, type RunState } from './components/Results';
 import { SessionEditor } from './components/SessionsView';
 import { SettingsModal } from './components/SettingsModal';
 import { SessionsCtx } from './ctx';
+import { newFlow, type Flow } from './flows';
 import { introspectionBody, schemaFromResponse } from './graphql';
 import { autoHeaders, UA_PRESETS } from './headers';
 import { getActiveField } from './markable';
@@ -50,7 +52,7 @@ const BODY_KINDS: { id: BodyKind; label: string }[] = [
 ];
 
 type ReqTab = 'params' | 'headers' | 'body' | 'fuzz';
-type View = { kind: 'request' } | { kind: 'session'; id: string };
+type View = { kind: 'request' } | { kind: 'session'; id: string } | { kind: 'flow'; id: string };
 
 function graphqlStarter(): ReqDoc {
   return {
@@ -75,6 +77,8 @@ export default function App() {
   const docs = useMemo(() => rawDocs.map(upgrade), [rawDocs]);
   const [activeId, setActiveId] = usePersisted<string>('trident.active', () => '');
   const [sessions, setSessions] = usePersisted<Session[]>('trident.sessions', () => []);
+  const [flows, setFlows] = usePersisted<Flow[]>('trident.flows', () => []);
+  const [openFlows, setOpenFlows] = useState(true);
   const [settings, setSettings] = usePersisted<Settings>('trident.settings', () => DEFAULT_SETTINGS);
   const [query, setQuery] = useState('');
   const [openReq, setOpenReq] = useState(true);
@@ -258,6 +262,14 @@ export default function App() {
     setView({ kind: 'session', id: s.id });
   };
   const editingSession = view.kind === 'session' ? sessions.find((s) => s.id === view.id) : undefined;
+  const editingFlow = view.kind === 'flow' ? flows.find((f) => f.id === view.id) : undefined;
+  const addFlow = () => {
+    const f = newFlow(`Flow ${flows.length + 1}`);
+    setFlows([...flows, f]);
+    setOpenFlows(true);
+    setView({ kind: 'flow', id: f.id });
+  };
+  const updateFlow = useCallback((f: Flow) => setFlows((all) => all.map((x) => (x.id === f.id ? f : x))), [setFlows]);
 
   return (
     <SessionsCtx.Provider value={{ sessions, update: updateSession }}>
@@ -304,6 +316,14 @@ export default function App() {
               <Icon name="sessions" size={18} /> <span className="label">Sessions</span>
               {sessions.length > 0 && <span className="nav-count">{sessions.length}</span>}
             </button>
+            <button
+              className={view.kind === 'flow' ? 'on' : ''}
+              title="Flows"
+              onClick={() => (flows.length ? setView({ kind: 'flow', id: flows[0].id }) : addFlow())}
+            >
+              <Icon name="flow" size={18} /> <span className="label">Flows</span>
+              {flows.length > 0 && <span className="nav-count">{flows.length}</span>}
+            </button>
           </nav>
 
           <div className="side-scroll">
@@ -326,6 +346,12 @@ export default function App() {
                     .map((d) => (
                       <li
                         key={d.id}
+                        draggable
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData('application/trident-doc', d.id);
+                          e.dataTransfer.effectAllowed = 'copy';
+                        }}
+                        title={view.kind === 'flow' ? 'Drag onto the canvas to add it to the flow' : undefined}
                         className={d.id === doc.id && view.kind === 'request' ? 'on' : ''}
                         onClick={() => (setActiveId(d.id), setView({ kind: 'request' }))}
                       >
@@ -380,6 +406,48 @@ export default function App() {
                 </ul>
               )}
             </div>
+            <div className="section">
+              <div className="section-head">
+                <button className="section-toggle" onClick={() => setOpenFlows(!openFlows)}>
+                  <Icon name={openFlows ? 'chevdown' : 'chevron'} size={14} /> Flows
+                </button>
+                <button className="icon-btn" title="New flow" onClick={addFlow}>
+                  <Icon name="plus" size={15} />
+                </button>
+              </div>
+              {openFlows && (
+                <ul className="tree">
+                  {flows.length === 0 && (
+                    <li className="tree-empty" onClick={addFlow}>
+                      <Icon name="plus" size={14} /> Chain requests together
+                    </li>
+                  )}
+                  {flows
+                    .filter((f) => !query || f.name.toLowerCase().includes(query.toLowerCase()))
+                    .map((f) => (
+                      <li key={f.id} className={view.kind === 'flow' && view.id === f.id ? 'on' : ''} onClick={() => setView({ kind: 'flow', id: f.id })}>
+                        <Icon name="flow" size={14} />
+                        <span className="tree-name">{f.name}</span>
+                        <span className="tree-meta">{f.nodes.length}</span>
+                        <span className="li-actions">
+                          <button
+                            className="icon-btn"
+                            title="Delete flow"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!confirm(`Delete flow "${f.name}"? Its requests stay in your list.`)) return;
+                              setFlows(flows.filter((x) => x.id !== f.id));
+                              if (view.kind === 'flow' && view.id === f.id) setView({ kind: 'request' });
+                            }}
+                          >
+                            <Icon name="trash" size={13} />
+                          </button>
+                        </span>
+                      </li>
+                    ))}
+                </ul>
+              )}
+            </div>
           </div>
 
           <div className="side-foot">
@@ -394,7 +462,13 @@ export default function App() {
             <div className="crumbs">
               <Icon name="home" size={16} />
               <Icon name="chevron" size={13} />
-              {view.kind === 'session' && editingSession ? (
+              {view.kind === 'flow' && editingFlow ? (
+                <>
+                  <span>Flows</span>
+                  <Icon name="chevron" size={13} />
+                  <input className="crumb-input" value={editingFlow.name} spellCheck={false} onChange={(e) => updateFlow({ ...editingFlow, name: e.target.value })} />
+                </>
+              ) : view.kind === 'session' && editingSession ? (
                 <>
                   <span>Sessions</span>
                   <Icon name="chevron" size={13} />
@@ -413,7 +487,19 @@ export default function App() {
               <Icon name="settings" size={18} />
             </button>
           </div>
-          {view.kind === 'session' && editingSession ? (
+          {view.kind === 'flow' && editingFlow ? (
+            <FlowView
+              flow={editingFlow}
+              onChange={updateFlow}
+              docs={docs}
+              sessions={sessions}
+              settings={allSettings}
+              addDocs={(ds) => setDocs((all) => [...all, ...ds])}
+              updateDoc={setDoc}
+              openDoc={(id) => (setActiveId(id), setView({ kind: 'request' }))}
+              toast={flash}
+            />
+          ) : view.kind === 'session' && editingSession ? (
             <div className="session-page">
               <SessionEditor
                 s={editingSession}

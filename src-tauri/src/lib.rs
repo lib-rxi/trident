@@ -1,4 +1,5 @@
 mod engine;
+mod flow;
 
 use engine::{FuzzJob, FuzzResult};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -7,6 +8,7 @@ use std::sync::{Arc, Mutex};
 #[derive(Default)]
 struct AppState {
     cancel: Mutex<Option<Arc<AtomicBool>>>,
+    flow_cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 /// Starts a fuzz run in the background. Results stream to the UI as
@@ -43,11 +45,31 @@ async fn send_once(job: FuzzJob) -> Result<FuzzResult, String> {
     engine::send_single(&job).await
 }
 
+/// Runs a flow (or one step of it). Progress streams as `flow://step`
+/// events and finishes with `flow://done`.
+#[tauri::command]
+fn run_flow(app: tauri::AppHandle, state: tauri::State<'_, AppState>, job: flow::FlowJob) -> Result<(), String> {
+    flow::order(&job.steps)?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Some(prev) = state.flow_cancel.lock().unwrap().replace(cancel.clone()) {
+        prev.store(true, Ordering::SeqCst);
+    }
+    tauri::async_runtime::spawn(flow::run(app, job, cancel));
+    Ok(())
+}
+
+#[tauri::command]
+fn stop_flow(state: tauri::State<'_, AppState>) {
+    if let Some(c) = state.flow_cancel.lock().unwrap().take() {
+        c.store(true, Ordering::SeqCst);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![start_fuzz, stop_fuzz, send_once])
+        .invoke_handler(tauri::generate_handler![start_fuzz, stop_fuzz, send_once, run_flow, stop_flow])
         .run(tauri::generate_context!())
         .expect("error while running trident");
 }

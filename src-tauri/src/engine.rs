@@ -206,14 +206,14 @@ pub fn payloads_at(markers: &[Marker], mode: Mode, mut i: u64) -> BTreeMap<Strin
 // ------------------------------------------------------------ substitution
 
 #[derive(Clone, Copy)]
-enum BodyKind {
+pub(crate) enum BodyKind {
     Json,
     Form,
     Other,
 }
 
 #[derive(Clone, Copy)]
-enum Ctx {
+pub(crate) enum Ctx {
     Url,
     Header,
     Body(BodyKind),
@@ -239,7 +239,7 @@ fn encode(v: &str, enc: Encoding, ctx: Ctx) -> String {
 
 /// Replaces `§name§` tokens in a single pass, so a payload that itself
 /// contains `§` is never substituted again.
-fn fill(tpl: &str, markers: &[Marker], p: &BTreeMap<String, String>, ctx: Ctx) -> String {
+pub(crate) fn fill(tpl: &str, markers: &[Marker], p: &BTreeMap<String, String>, ctx: Ctx) -> String {
     if !tpl.contains(MARK) {
         return tpl.to_string();
     }
@@ -302,7 +302,7 @@ fn err_chain(e: &(dyn std::error::Error + 'static)) -> String {
 }
 
 /// Replaces `{{name}}` with session variables. Unknown names are left as-is.
-fn apply_vars(s: &str, vars: &BTreeMap<String, String>) -> String {
+pub(crate) fn apply_vars(s: &str, vars: &BTreeMap<String, String>) -> String {
     if vars.is_empty() || !s.contains("{{") {
         return s.to_string();
     }
@@ -330,7 +330,7 @@ fn apply_vars(s: &str, vars: &BTreeMap<String, String>) -> String {
     out
 }
 
-async fn send(
+pub(crate) async fn send(
     client: &reqwest::Client,
     job: &FuzzJob,
     index: u64,

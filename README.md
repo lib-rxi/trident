@@ -45,6 +45,15 @@ Intercepting proxies are great for watching traffic, and CLI fuzzers are great f
 - **Run as:** send every payload once per session, anonymous included. A status-by-session table shows where a low-privilege user gets the same answer as an admin.
 - **To session:** pull a token, header or Set-Cookie out of any response (e.g. a login call) straight into a session.
 
+**Flows: chain requests visually**
+- A canvas where requests are nodes and wires carry values from one response into the next request. Typical uses: log in, then call the API; create an object as alice, then read it as bob.
+- **Outputs** come from a JSON path, a header, a cookie, a regex or the status code. Run a step and click any value in its response to turn it into an output.
+- **Wires** put a value into a `{{variable}}`, a header, a query param, a GraphQL variable (numbers stay numbers) or a JSON body field. They can add a prefix or suffix (`Bearer `) and URL or Base64 encoding.
+- REST and GraphQL mix freely. A GraphQL `errors` response counts as a failed step.
+- Add steps by dragging requests from the sidebar, double-clicking the canvas, dragging a wire into empty space, or pasting a cURL. Remove them with Delete, and undo or redo with ⌘Z / ⇧⌘Z.
+- **Run flow** or **Run step**, with live status on each node, the values shown on each wire, and a run timeline with the full request and response for every step.
+- Templates: *Login → use token*, *IDOR check*, *REST login → GraphQL query*.
+
 **Throttling and results**
 - Set concurrency, a global delay between requests, random jitter, timeouts and a cap on requests per run. It backs off automatically on `429` (honouring `Retry-After`) and can route through a proxy (Burp, ZAP, mitmproxy).
 - **Live summary:** progress and req/s, status-code breakdown, response-length clusters with unique lengths flagged, and min/avg/p95/max timing.

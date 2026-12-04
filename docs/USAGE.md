@@ -128,7 +128,53 @@ A typical flow is to send your login request, click **To session**, then fuzz as
 
 ---
 
-## 5. Authorization testing recipe (IDOR / BOLA)
+## 5. Flows: chaining requests
+
+A flow is a canvas of request nodes joined by wires. A wire takes a value from one response and puts it into a later request. Open **Flows** in the sidebar and click **+**, or start from a template.
+
+### Adding and removing steps
+- **Drag** a request from the sidebar onto the canvas.
+- **Double-click** empty canvas, or press **Add request**, to search your requests, create a new REST or GraphQL one, or **paste a cURL** (DevTools → Copy as cURL).
+- **Drag a wire into empty space** to pick the next request. It's connected automatically.
+- **Remove** a step or wire by selecting it and pressing Delete, or with the trash button in the inspector. The saved request itself isn't deleted.
+- **Disable** a step with the switch in the inspector to skip it without removing it.
+- ⌘D duplicates the selected step. ⌘Z / ⇧⌘Z undo and redo. **Auto-layout** arranges steps left to right.
+
+### Outputs: pulling values out of a response
+Select a step. Under **Outputs**, add one by hand, or press **Run step** and click any value under **Pick from last response**.
+
+| Source | Path example | Gives |
+|---|---|---|
+| JSON path | `data.login.token`, `items[0].id` | the value at that path; numbers and objects keep their type |
+| Header | `x-auth-token` | the response header value |
+| Cookie | `session` | that cookie's value from `Set-Cookie` |
+| Regex | `csrf" value="([^"]+)` | the first capture group (or the whole match) |
+| Status code | (none) | e.g. `200` |
+
+Outputs store the path, not the value, so every run extracts fresh values.
+
+### Wires: feeding values into the next request
+Drag from an output's dot (right side of a step) to the next step, then choose where the value goes in the inspector:
+
+| Into | Effect |
+|---|---|
+| `{{variable}}` | fills `{{name}}` anywhere in the request: URL, headers, body |
+| Header | sets the header, replacing one with the same name (add a `Bearer ` prefix with one click) |
+| Query param | appends `?name=value` |
+| GraphQL variable | sets `variables.name`; numbers stay numbers |
+| JSON body path | sets a field such as `user.id` in a JSON body |
+
+Each wire can add a **prefix** or **suffix** and **URL** or **Base64** encoding. **Preview** shows the exact value from the last run. A red dot on a step means it uses a `{{variable}}` that nothing provides.
+
+### Running
+- **Run flow** (⌘↵) runs every enabled step in dependency order, waiting the Settings delay between steps.
+- **Run step** re-runs only the selected step, reusing the values the earlier steps last produced.
+- Each step shows running, status code and time. Wires turn blue and show the value that went through. The **Run** drawer lists every step, with the inputs it received and its full request and response.
+- A step fails on a network error, an HTTP status of 400 or above, or a GraphQL response with `errors`. Later steps that need its outputs report the missing input instead of sending a broken request.
+
+---
+
+## 6. Authorization testing recipe (IDOR / BOLA)
 
 1. Create two sessions, **alice** and **bob**, by pasting each user's token.
 2. Request an object that belongs to alice, e.g. `GET /api/orders/§id§`.
@@ -140,7 +186,7 @@ A typical flow is to send your login request, click **To session**, then fuzz as
 
 ---
 
-## 6. Throttling and network (Settings, ⌘,)
+## 7. Throttling and network (Settings, ⌘,)
 
 | Setting | Meaning |
 |---|---|
@@ -159,7 +205,7 @@ Start slow, and raise the rate only as far as the target and your rules of engag
 
 ---
 
-## 7. Reading results
+## 8. Reading results
 
 - **Status codes:** click a chip to filter. The colour bar shows the mix.
 - **Response length:** the most common lengths are listed, and lengths seen only once are flagged in amber. Those are usually the interesting responses.
@@ -169,6 +215,6 @@ Start slow, and raise the rate only as far as the target and your rules of engag
 
 ---
 
-## 8. Where data lives
+## 9. Where data lives
 
 Everything (requests, sessions and their tokens, settings) is kept in the app's local storage on your machine. Nothing is sent anywhere except the requests you fire. To wipe it, delete the app's data directory or remove the sessions in the UI.
