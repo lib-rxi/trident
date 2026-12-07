@@ -16,6 +16,7 @@ const PATHS: Record<string, string> = {
   shield: 'M12 3 5 6v6c0 4 3 7.5 7 9 4-1.5 7-5 7-9V6z',
   download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
   chevron: 'm9 6 6 6-6 6',
+  back: 'M19 12H6M11 6l-6 6 6 6',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM20 20l-4-4',
   sidebar: 'M4 5h16v14H4zM9.5 5v14',
   schema: 'M12 3 4 7.5v9L12 21l8-4.5v-9zM12 12l8-4.5M12 12v9M12 12 4 7.5',
@@ -29,6 +30,11 @@ const PATHS: Record<string, string> = {
   rest: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3.5 9h17M3.5 15h17M12 3c-2.8 3-2.8 15 0 18M12 3c2.8 3 2.8 15 0 18',
   graphql: 'M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9zM12 3 4.2 16.5h15.6z',
   terminal: 'M4 5h16v14H4zM8 10l3 2-3 2M13 15h3',
+  edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+  expand: 'M14 4h6v6M20 4l-8 8M10 20H4v-6',
+  save: 'M5 3h11l3 3v15H5zM8 3v5h7V3M8 21v-7h8v7',
+  folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H3zM3 10h18l-2 9H5z',
+  share: 'M12 15V4M7 9l5-5 5 5M5 14v6h14v-6',
   user: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21a8 8 0 0 1 16 0',
 };
 

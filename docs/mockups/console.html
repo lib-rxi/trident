@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Trident — Console mockup</title>
+<style>
+:root{
+  --frame:#1a1b1d;--bg:#111213;--panel:#18191b;--raised:#202124;--border:#25262a;--border-2:#313237;
+  --text:#f2f2f3;--text-2:#a0a2a8;--text-3:#6c6f76;
+  --violet:#a78bfa;--violet-2:#8b5cf6;--cyan:#38bdf8;--green:#4ade80;--blue:#60a5fa;--amber:#f5a524;--orange:#fb923c;--red:#f87171;--pink:#f472b6;
+  --sans:'Inter Variable',Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+  --mono:'JetBrains Mono','SF Mono',ui-monospace,Menlo,monospace;
+  --glass:rgba(24,25,27,.82);--glass-2:var(--raised);--edge:var(--border);--edge-top:var(--border-2);
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--frame);color:var(--text);font:13px/1.5 var(--sans);-webkit-font-smoothing:antialiased;overflow:hidden;letter-spacing:-.011em}
+.mono{font-family:var(--mono)}
+
+/* ---------- fake app behind ---------- */
+.app{position:absolute;inset:0;display:grid;grid-template-columns:52px 230px 1fr}
+.rail{background:var(--frame);border-right:1px solid var(--border);display:flex;flex-direction:column;align-items:center;gap:10px;padding-top:14px}
+.rail i{width:30px;height:30px;border-radius:8px;background:var(--raised);display:block}
+.rail i.on{background:rgba(139,92,246,.25);box-shadow:inset 0 0 0 1px rgba(167,139,250,.4)}
+.side{background:var(--panel);border-right:1px solid var(--border);padding:14px 10px;color:var(--text-2)}
+.side h6{margin:6px 8px 8px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--text-3)}
+.side div{padding:6px 8px;border-radius:7px;display:flex;gap:8px;align-items:center}
+.side div.on{background:var(--raised);color:var(--text)}
+.m{font:600 10px var(--mono);width:34px}
+.m.get{color:var(--green)}.m.post{color:var(--amber)}.m.put{color:var(--blue)}.m.del{color:var(--red)}.m.gql{color:var(--pink)}
+.main{background:var(--bg);padding:16px 20px}
+.urlbar{display:flex;gap:8px}
+.urlbar .u{flex:1;background:#141517;border:1px solid var(--border);border-radius:10px;padding:9px 12px;font-family:var(--mono);color:var(--text-2)}
+.urlbar .send{background:var(--violet-2);border-radius:10px;padding:9px 18px;font-weight:600}
+.code{margin-top:14px;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px;font:12px/1.7 var(--mono);color:var(--text-3);height:260px}
+.code b{color:var(--violet);font-weight:400}.code s{color:var(--green);text-decoration:none}
+
+/* ---------- ambient blobs (health-tinted) ---------- */
+.blobs{display:none;position:absolute;left:0;right:0;bottom:0;height:62%;overflow:hidden;pointer-events:none}
+.blob{position:absolute;border-radius:50%;filter:blur(70px);opacity:.55;will-change:transform}
+.b1{width:520px;height:320px;left:8%;bottom:-60px;background:radial-gradient(circle,#8b5cf6,transparent 70%);animation:d1 18s ease-in-out infinite}
+.b2{width:460px;height:300px;left:45%;bottom:40px;background:radial-gradient(circle,var(--health,#22c55e),transparent 70%);animation:d2 22s ease-in-out infinite;transition:background 1.2s}
+.b3{width:380px;height:260px;right:2%;bottom:-40px;background:radial-gradient(circle,#38bdf8,transparent 70%);animation:d1 26s ease-in-out infinite reverse}
+@keyframes d1{50%{transform:translate(60px,-30px) scale(1.1)}}
+@keyframes d2{50%{transform:translate(-80px,20px) scale(.92)}}
+
+/* ---------- drawer ---------- */
+.drawer{position:absolute;left:62px;right:10px;bottom:10px;height:58%;border-radius:16px;
+  background:var(--glass);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);
+  border:1px solid var(--edge);border-top-color:var(--edge-top);
+  box-shadow:0 30px 80px -20px rgba(0,0,0,.7),0 0 0 1px rgba(0,0,0,.3),inset 0 1px 0 rgba(255,255,255,.06);
+  display:grid;grid-template-rows:auto auto 1fr;grid-template-columns:minmax(0,1fr);overflow:hidden;animation:rise .55s cubic-bezier(.2,1.25,.3,1)}
+@keyframes rise{from{transform:translateY(40px);opacity:0}}
+.grip{position:absolute;top:5px;left:50%;width:38px;height:4px;margin-left:-19px;border-radius:4px;background:rgba(255,255,255,.14)}
+
+.head{display:flex;min-width:0;overflow:hidden;align-items:center;gap:14px;padding:14px 16px 10px}
+.title{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13.5px}
+.live{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 0 0 rgba(74,222,128,.6);animation:pulse 2.4s infinite}
+@keyframes pulse{70%{box-shadow:0 0 0 8px rgba(74,222,128,0)}100%{box-shadow:0 0 0 0 rgba(74,222,128,0)}}
+.stats{display:flex;gap:8px;margin-left:8px}
+.stat{background:var(--glass-2);border:1px solid var(--edge);border-radius:10px;padding:5px 11px;display:flex;align-items:center;gap:9px;min-width:0}
+.stat small{color:var(--text-3);font-size:10.5px;text-transform:uppercase;letter-spacing:.06em}
+.stat b{font:600 13px var(--mono)}
+.spark{width:84px;height:22px}
+.dist{display:flex;width:120px;height:6px;border-radius:6px;overflow:hidden;gap:2px}
+.dist i{display:block}
+.kbd{margin-left:auto;display:flex;gap:6px;color:var(--text-3);font-size:11px;align-items:center}
+.kbd kbd{font:500 10.5px var(--mono);background:rgba(255,255,255,.06);border:1px solid var(--edge);border-bottom-width:2px;border-radius:5px;padding:1px 5px;color:var(--text-2)}
+.ib{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:var(--text-2);background:var(--glass-2);border:1px solid var(--edge);cursor:pointer}
+
+.filters{display:flex;flex-wrap:wrap;row-gap:6px;align-items:center;gap:6px;padding:0 16px 10px;border-bottom:1px solid var(--edge)}
+.search{display:flex;align-items:center;gap:7px;width:260px;background:rgba(0,0,0,.28);border:1px solid var(--edge);border-radius:9px;padding:5px 10px;color:var(--text-3)}
+.search span{color:var(--text-2)}
+.chip{font-size:11.5px;padding:3px 9px;border-radius:999px;border:1px solid var(--edge);color:var(--text-2);background:var(--glass-2);cursor:pointer;display:flex;align-items:center;gap:5px;transition:.15s}
+.chip.on{color:var(--text);background:var(--hover);border-color:var(--border-2)}
+.chip i{width:6px;height:6px;border-radius:50%}
+.sep{width:1px;height:16px;background:var(--edge);margin:0 4px}
+
+.body{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,38%);min-height:0}
+/* list: near-opaque so text stays crisp */
+.list{background:var(--bg);overflow:auto;min-height:0;border-right:1px solid var(--edge)}
+.row{display:grid;grid-template-columns:62px 46px 40px minmax(0,1fr) 50px minmax(30px,120px) 54px;align-items:center;gap:10px;padding:0 14px;height:34px;
+  border-left:2px solid transparent;cursor:pointer;font-size:12.5px;position:relative}
+.row:hover{background:rgba(255,255,255,.035)}
+.row.sel{background:var(--hover)}
+.row.err{border-left-color:var(--red)}
+.row.new{animation:slide .5s ease-out}
+.row.new::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.035),transparent);animation:shimmer .9s ease-out forwards}
+@keyframes slide{from{transform:translateY(-8px);opacity:0}}
+@keyframes shimmer{from{transform:translateX(-100%)}to{transform:translateX(100%);opacity:0}}
+.t{color:var(--text-3);font:11px var(--mono)}
+.pill{font:600 11px var(--mono);padding:1px 0;border-radius:6px;text-align:center}
+.s2{color:var(--green);background:rgba(74,222,128,.12)}
+.s3{color:var(--blue);background:rgba(96,165,250,.12)}
+.s4{color:var(--amber);background:rgba(245,165,36,.13)}
+.s5{color:var(--red);background:rgba(248,113,113,.14)}
+.url{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-family:var(--mono);font-size:12px}
+.url .h{color:var(--text-3)}
+.badge{font-size:10px;font-weight:600;letter-spacing:.05em;padding:2px 6px;border-radius:5px;text-align:center}
+.REST,.GQL,.FLOW,.COLL,.FUZZ{color:var(--text-2);background:var(--raised);border:1px solid var(--border)}
+.bar{height:5px;border-radius:5px;background:rgba(255,255,255,.05);position:relative;overflow:hidden}
+.bar i{position:absolute;top:0;bottom:0;border-radius:5px;background:var(--text-3)}
+.bar i.slow{background:var(--red);opacity:.7}
+.dur{color:var(--text-2);font:11px var(--mono);text-align:right}
+.group .url{font-family:var(--sans);font-weight:500}
+.caret{display:inline-block;color:var(--text-3);margin-right:6px;transition:.2s}
+.log{height:26px;grid-template-columns:62px minmax(0,1fr);color:var(--text-3);font-size:12px}
+.log .msg{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:56px;font-family:var(--mono);font-size:11.5px}
+.log .msg b{color:var(--cyan);font-weight:500}.log.warn .msg b{color:var(--red)}
+.child{background:rgba(255,255,255,.015)}.child .url{padding-left:18px}
+
+/* detail: second glass layer */
+.detail{display:flex;flex-direction:column;min-height:0;padding:12px;gap:10px}
+.card{background:var(--raised);border:1px solid var(--edge);border-top-color:var(--edge-top);border-radius:12px;padding:12px 14px;backdrop-filter:blur(12px)}
+.ctop{display:flex;align-items:center;gap:8px}
+.ctop .url{flex:1;font-size:12.5px}
+.open{display:flex;align-items:center;gap:6px;font-weight:600;font-size:12px;padding:6px 11px;border-radius:9px;cursor:pointer;color:#fff;
+  background:var(--violet-2);transition:.15s}
+.open:hover{filter:brightness(1.1)}
+.meta{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}
+.meta div small{display:block;color:var(--text-3);font-size:10.5px;text-transform:uppercase;letter-spacing:.06em}
+.meta div b{font:600 13px var(--mono)}
+.wf{margin-top:12px}
+.wf .track{height:8px;border-radius:8px;background:rgba(255,255,255,.05);display:flex;overflow:hidden}
+.wf .track i:first-child{background:var(--border-2)}
+.wf .track i:last-child{background:var(--violet-2)}
+.wf .lg{display:flex;justify-content:space-between;color:var(--text-3);font-size:11px;margin-top:5px}
+.tabs{display:flex;gap:2px;background:rgba(0,0,0,.25);border:1px solid var(--edge);border-radius:9px;padding:3px}
+.tabs span{flex:1;text-align:center;padding:4px 0;border-radius:6px;color:var(--text-2);font-size:12px;cursor:pointer}
+.tabs span.on{background:rgba(255,255,255,.09);color:var(--text);box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
+.resp{flex:1;min-height:0;overflow:auto;background:var(--input);border:1px solid var(--edge);border-radius:10px;padding:10px 12px;font:12px/1.65 var(--mono);color:var(--text-2);white-space:pre}
+.k{color:var(--violet)}.str{color:var(--green)}.num{color:var(--amber)}
+.acts{display:flex;gap:6px}
+.acts span{flex:1;text-align:center;font-size:11.5px;padding:5px 0;border-radius:8px;background:var(--glass-2);border:1px solid var(--edge);color:var(--text-2);cursor:pointer}
+.acts span:hover{color:var(--text);background:rgba(255,255,255,.08)}
+.newchip{position:absolute;left:50%;transform:translateX(-50%);bottom:14px;font-size:11.5px;padding:4px 12px;border-radius:999px;background:var(--violet-2);display:none}
+@media (max-width:1100px){.kbd{display:none}.stat .spark{width:56px}.app{grid-template-columns:52px 180px 1fr}}
+.detail{min-width:0}.ctop .url{min-width:0}
+::-webkit-scrollbar{width:8px}::-webkit-scrollbar-thumb{background:rgba(255,255,255,.08);border-radius:8px}
+</style>
+</head>
+<body>
+
+<div class="app">
+  <div class="rail"><i></i><i class="on"></i><i></i><i></i></div>
+  <div class="side">
+    <h6>Requests</h6>
+    <div class="on"><span class="m get">GET</span>Get user</div>
+    <div><span class="m post">POST</span>Login</div>
+    <div><span class="m put">PUT</span>Update profile</div>
+    <div><span class="m gql">GQL</span>Orders query</div>
+    <div><span class="m del">DEL</span>Remove session</div>
+  </div>
+  <div class="main">
+    <div class="urlbar"><div class="u">GET https://api.acme.dev/users/42</div><div class="send">Send</div></div>
+    <div class="code">{<br>&nbsp;&nbsp;<b>"id"</b>: 42,<br>&nbsp;&nbsp;<b>"name"</b>: <s>"Ada"</s>,<br>&nbsp;&nbsp;<b>"role"</b>: <s>"admin"</s><br>}</div>
+  </div>
+</div>
+
+<div class="blobs"><div class="blob b1"></div><div class="blob b2" id="health"></div><div class="blob b3"></div></div>
+
+<div class="drawer">
+  <div class="grip"></div>
+  <div class="head">
+    <div class="title"><span class="live"></span>Console</div>
+    <div class="stats">
+      <div class="stat"><small>req/s</small><b id="rps">14.2</b><svg class="spark" viewBox="0 0 84 22" id="spark"></svg></div>
+      <div class="stat"><small>p50</small><b>82<span style="color:var(--text-3);font-weight:400">ms</span></b></div>
+      <div class="stat"><small>p95</small><b style="color:var(--amber)">340<span style="color:var(--text-3);font-weight:400">ms</span></b></div>
+      <div class="stat"><small>err</small><b style="color:var(--red)" id="err">2.1%</b></div>
+      <div class="stat"><div class="dist"><i style="flex:78;background:var(--green)"></i><i style="flex:6;background:var(--blue)"></i><i style="flex:12;background:var(--amber)"></i><i style="flex:4;background:var(--red)"></i></div></div>
+    </div>
+    <div class="kbd"><kbd>J</kbd><kbd>K</kbd> move · <kbd>↵</kbd> open · <kbd>/</kbd> filter</div>
+    <div class="ib" title="Pause">⏸</div><div class="ib" title="Pop out">⤢</div><div class="ib" title="Close">✕</div>
+  </div>
+  <div class="filters">
+    <div class="search">⌕ <span>host:api.acme.dev</span></div>
+    <span class="chip on">All</span><span class="chip">REST</span><span class="chip">GQL</span><span class="chip">Flow</span><span class="chip">Collection</span><span class="chip">Fuzz</span>
+    <span class="sep"></span>
+    <span class="chip"><i style="background:var(--green)"></i>2xx</span><span class="chip"><i style="background:var(--amber)"></i>4xx</span><span class="chip"><i style="background:var(--red)"></i>5xx</span>
+    <span class="sep"></span>
+    <span class="chip">session: admin ▾</span>
+  </div>
+  <div class="body">
+    <div class="list" id="list" style="position:relative"></div>
+    <div class="detail" id="detail"></div>
+  </div>
+</div>
+
+<script>
+const H='https://api.acme.dev';
+const R=[
+ {t:'12:04:01.204',s:200,m:'GET',p:'/users/42',src:'REST',d:82,sz:'1.2 KB',name:'Get user'},
+ {group:true,t:'12:04:02.011',src:'FLOW',d:410,label:'Flow · login → profile',info:'3/3 ✓',kids:[
+   {t:'12:04:02.011',s:201,m:'POST',p:'/auth/login',src:'FLOW',d:120,sz:'412 B',name:'login'},
+   {log:true,t:'12:04:02.132',msg:'extracted <b>$.token</b> → {{auth}}'},
+   {t:'12:04:02.140',s:200,m:'GET',p:'/me',src:'FLOW',d:96,sz:'880 B',name:'profile'},
+ ],open:true},
+ {t:'12:04:03.550',s:200,m:'POST',p:'/graphql  query Orders',src:'GQL',d:144,sz:'6.4 KB',name:'Orders query'},
+ {group:true,t:'12:04:05.002',src:'FUZZ',d:0,label:'Fuzz · /search?q=§q§',info:'1,204 / 5,000 · 4 anomalies'},
+ {log:true,warn:true,t:'12:04:07.310',msg:'check failed <b>status == 200</b> · got 500 on Create order'},
+ {t:'12:04:07.302',s:500,m:'POST',p:'/orders',src:'COLL',d:1104,sz:'318 B',name:'Create order'},
+ {t:'12:04:08.019',s:404,m:'GET',p:'/users/9999',src:'COLL',d:61,sz:'92 B',name:'Missing user'},
+ {t:'12:04:09.477',s:304,m:'GET',p:'/assets/config.json',src:'REST',d:22,sz:'0 B',name:'Config'},
+];
+const max=1200,cls=s=>'s'+String(s)[0];
+let sel=R[0];
+function rowHTML(r,child){
+  if(r.log) return `<div class="row log ${r.warn?'warn':''}"><span class="t">${r.t.slice(0,8)}</span><span class="msg">${r.warn?'⚠':'ℹ'} ${r.msg}</span></div>`;
+  if(r.group) return `<div class="row group" data-g="${r.label}"><span class="t">${r.t.slice(0,8)}</span><span></span><span></span>
+    <span class="url"><span class="caret" style="transform:rotate(${r.open?90:0}deg)">▸</span>${r.label} <span style="color:var(--text-3);font-weight:400">· ${r.info}</span></span>
+    <span class="badge ${r.src}">${r.src}</span>
+    <span class="bar">${r.d?`<i style="left:0;width:${r.d/max*100}%"></i>`:`<i style="left:0;width:24%;opacity:.8"></i>`}</span>
+    <span class="dur">${r.d?r.d+'ms':'live'}</span></div>`+(r.open&&r.kids?r.kids.map(k=>rowHTML(k,true)).join(''):'');
+  return `<div class="row ${child?'child':''} ${r.s>=500?'err':''} ${r===sel?'sel':''} ${r.fresh?'new':''}" data-i="${r.t}">
+    <span class="t">${r.t.slice(0,8)}</span><span class="pill ${cls(r.s)}">${r.s}</span><span class="m ${r.m==='POST'?'post':r.m==='GET'?'get':'put'}">${r.m}</span>
+    <span class="url"><span class="h">${H.replace('https://','')}</span>${r.p}</span>
+    <span class="badge ${r.src}">${r.src}</span>
+    <span class="bar"><i class="${r.d>600?'slow':''}" style="left:0;width:${Math.max(3,r.d/max*100)}%"></i></span>
+    <span class="dur">${r.d}ms</span></div>`;
+}
+const flat=()=>R.flatMap(r=>r.kids?[r,...r.kids]:[r]);
+function render(){
+  document.getElementById('list').innerHTML=R.map(r=>rowHTML(r)).join('')+'<div class="newchip" id="nc">3 new ↓</div>';
+  document.querySelectorAll('.row[data-i]').forEach(el=>el.onclick=()=>{sel=flat().find(x=>x.t===el.dataset.i&&!x.log&&!x.group);R.forEach(r=>delete r.fresh);render();detail()});
+  document.querySelectorAll('.row[data-g]').forEach(el=>el.onclick=()=>{const g=R.find(x=>x.label===el.dataset.g);if(g.kids){g.open=!g.open;render()}});
+}
+function body(r){
+  if(r.s>=500) return `{\n  <span class="k">"error"</span>: <span class="str">"internal_error"</span>,\n  <span class="k">"trace"</span>: <span class="str">"ord-7f3a"</span>\n}`;
+  if(r.s===404) return `{\n  <span class="k">"error"</span>: <span class="str">"not_found"</span>\n}`;
+  if(r.src==='GQL') return `{\n  <span class="k">"data"</span>: {\n    <span class="k">"orders"</span>: [\n      { <span class="k">"id"</span>: <span class="num">1001</span>, <span class="k">"total"</span>: <span class="num">49.9</span> },\n      { <span class="k">"id"</span>: <span class="num">1002</span>, <span class="k">"total"</span>: <span class="num">12.0</span> }\n    ]\n  }\n}`;
+  return `{\n  <span class="k">"id"</span>: <span class="num">42</span>,\n  <span class="k">"name"</span>: <span class="str">"Ada Lovelace"</span>,\n  <span class="k">"email"</span>: <span class="str">"ada@acme.dev"</span>,\n  <span class="k">"role"</span>: <span class="str">"admin"</span>,\n  <span class="k">"created"</span>: <span class="str">"2026-03-14T09:21:00Z"</span>\n}`;
+}
+const target={REST:'request editor',GQL:'GraphQL editor',FLOW:'flow canvas',COLL:'collection run',FUZZ:'fuzz results'};
+function detail(){
+  const r=sel,tt=Math.round(r.d*.62);
+  document.getElementById('detail').innerHTML=`
+  <div class="card">
+    <div class="ctop"><span class="pill ${cls(r.s)}" style="padding:2px 7px">${r.s}</span><span class="m ${r.m==='POST'?'post':'get'}" style="width:auto">${r.m}</span>
+      <span class="url">${r.p}</span>
+      <span class="open" title="Open in ${target[r.src]}">↗ Open</span></div>
+    <div style="color:var(--text-3);font-size:11.5px;margin-top:4px">${r.name} · opens in ${target[r.src]} with response prefilled</div>
+    <div class="meta"><div><small>Time</small><b>${r.d}ms</b></div><div><small>Size</small><b>${r.sz}</b></div><div><small>Session</small><b style="color:var(--violet)">admin</b></div><div><small>Source</small><b><span class="badge ${r.src}">${r.src}</span></b></div></div>
+    <div class="wf"><div class="track"><i style="flex:${tt}"></i><i style="flex:${r.d-tt}"></i></div><div class="lg"><span>waiting (TTFB) ${tt}ms</span><span>download ${r.d-tt}ms</span></div></div>
+  </div>
+  <div class="tabs"><span class="on">Response</span><span>Request</span><span>Headers</span><span>cURL</span></div>
+  <div class="resp">${body(r)}</div>
+  <div class="acts"><span>⟳ Replay</span><span>⧉ Copy cURL</span><span>⇆ Diff</span><span>☆ Pin</span></div>`;
+}
+// sparkline
+const pts=Array.from({length:24},()=>8+Math.random()*12);
+function spark(){
+  const d=pts.map((v,i)=>`${i?'L':'M'}${(i/(pts.length-1)*84).toFixed(1)},${(22-v).toFixed(1)}`).join(' ');
+  document.getElementById('spark').innerHTML=`<defs><linearGradient id="g" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#a78bfa" stop-opacity=".18"/><stop offset="1" stop-color="#a78bfa" stop-opacity="0"/></linearGradient></defs>
+  <path d="${d} L84,22 L0,22 Z" fill="url(#g)"/><path d="${d}" fill="none" stroke="#a78bfa" stroke-width="1.5" stroke-linejoin="round"/>`;
+}
+// live feed
+const pool=[{s:200,m:'GET',p:'/users/7',src:'REST',d:74,sz:'1.1 KB',name:'Get user'},{s:200,m:'GET',p:'/search?q=%27%20OR%201=1',src:'FUZZ',d:131,sz:'2.0 KB',name:'Fuzz #1205'},{s:500,m:'GET',p:'/search?q=%22%3E%3Cscript%3E',src:'FUZZ',d:812,sz:'204 B',name:'Fuzz #1206'},{s:201,m:'POST',p:'/orders',src:'COLL',d:188,sz:'540 B',name:'Create order'}];
+let n=0;
+setInterval(()=>{
+  const b=pool[n++%pool.length],now=new Date(),t=now.toTimeString().slice(0,8)+'.'+String(now.getMilliseconds()).padStart(3,'0');
+  R.forEach(r=>delete r.fresh);R.push({...b,t,fresh:true});if(R.length>16)R.splice(0,1);
+  pts.push(6+Math.random()*14);pts.shift();spark();
+  document.getElementById('rps').textContent=(12+Math.random()*5).toFixed(1);
+  const e=b.s>=500;document.getElementById('err').textContent=(e?3.4:2.0+Math.random()*.4).toFixed(1)+'%';
+  document.getElementById('health').style.setProperty('--health',e?'#ef4444':'#22c55e');
+  render();const l=document.getElementById('list');l.scrollTop=l.scrollHeight;
+},2600);
+render();detail();spark();
+</script>
+</body>
+</html>

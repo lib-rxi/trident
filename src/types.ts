@@ -52,7 +52,11 @@ export interface ReqDoc {
   sessionId: string | null;
   /** Sessions to repeat every payload under (authorization testing). */
   fuzzSessions: string[];
+  /** Who keeps this request: a collection (shown in the sidebar), a flow (one of its steps) or nobody yet (a draft). */
+  owner: Owner;
 }
+
+export type Owner = { kind: 'collection'; id: string } | { kind: 'flow'; id: string } | { kind: 'draft' };
 
 export interface Settings {
   concurrency: number;
@@ -131,5 +135,6 @@ export function newDoc(name = 'New request'): ReqDoc {
     mode: 'sniper',
     sessionId: null,
     fuzzSessions: [],
+    owner: { kind: 'draft' },
   };
 }

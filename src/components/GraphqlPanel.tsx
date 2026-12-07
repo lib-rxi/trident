@@ -1,3 +1,4 @@
+import { askConfirm } from './ConfirmDialog';
 import { printSchema, type GraphQLSchema } from 'graphql';
 import { useEffect, useMemo, useState } from 'react';
 import { Icon } from './Icon';
@@ -30,9 +31,9 @@ export function GraphqlPanel({ gql, onChange, schema, schemaError, loading, onFe
   const shown = fields.filter((f) => f.name.toLowerCase().includes(filter.toLowerCase()));
   const sdl = useMemo(() => (schema && view === 'sdl' ? printSchema(schema) : ''), [schema, view]);
 
-  const generate = (name: string) => {
+  const generate = async (name: string) => {
     if (!schema) return;
-    if (gql.query.trim() && !confirm(`Replace the current query with a generated "${name}" ${kind}?`)) return;
+    if (gql.query.trim() && !(await askConfirm(`Replace the current query with a generated "${name}" ${kind}?`))) return;
     onChange(generateOperation(schema, kind, name, depth));
   };
 

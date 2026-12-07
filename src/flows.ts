@@ -36,6 +36,10 @@ export interface Flow {
   name: string;
   nodes: FlowNode[];
   edges: FlowEdge[];
+  /** The collection that keeps it; null while it's an unsaved draft. */
+  collectionId: string | null;
+  /** Session every step is sent as. */
+  sessionId?: string | null;
 }
 
 export interface StepState {
@@ -46,7 +50,7 @@ export interface StepState {
   error: string | null;
 }
 
-export const newFlow = (name = 'New flow'): Flow => ({ id: uid(), name, nodes: [], edges: [] });
+export const newFlow = (name = 'New flow'): Flow => ({ id: uid(), name, nodes: [], edges: [], collectionId: null });
 
 export const OUTPUT_SOURCES: { id: OutputSource; label: string; placeholder: string }[] = [
   { id: 'json', label: 'JSON path', placeholder: 'data.token' },
@@ -96,7 +100,7 @@ export function gqlVarNames(doc: ReqDoc): string[] {
 
 /** {{vars}} a node uses that nothing provides (no wire, not from its session). */
 export function missingVars(flow: Flow, node: FlowNode, doc: ReqDoc, sessions: Session[]): string[] {
-  const s = sessions.find((x) => x.id === doc.sessionId);
+  const s = sessions.find((x) => x.id === flow.sessionId);
   const fromSession = new Set(s ? Object.keys(toVariant(s).vars) : []);
   const wired = new Set(flow.edges.filter((e) => e.to === node.id && e.target.kind === 'var').map((e) => e.target.name));
   return varsUsed(doc).filter((v) => !fromSession.has(v) && !wired.has(v));
@@ -111,7 +115,7 @@ export function buildSteps(flow: Flow, docs: ReqDoc[], sessions: Session[]) {
   return flow.nodes.flatMap((n) => {
     const doc = docs.find((d) => d.id === n.docId);
     if (!doc) return [];
-    const s = sessions.find((x) => x.id === doc.sessionId);
+    const s = sessions.find((x) => x.id === flow.sessionId);
     return [
       {
         id: n.id,

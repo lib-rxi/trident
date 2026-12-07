@@ -1,0 +1,11 @@
+# Paste any of these into a flow via "Add request" → "Paste cURL".
+curl -X POST http://localhost:8080/auth/login -H 'Content-Type: application/json' -d '{"username":"alice","password":"secret123"}'
+curl -X POST http://localhost:8080/auth/login -H 'Content-Type: application/json' -d '{"username":"bob","password":"hunter2"}'
+curl http://localhost:8080/me -H 'Authorization: Bearer {{token}}'
+curl http://localhost:8080/users -H 'Authorization: Bearer {{token}}'
+curl http://localhost:8080/users/{{userId}} -H 'Authorization: Bearer {{token}}'
+curl -X POST http://localhost:8080/orders -H 'Authorization: Bearer {{token}}' -H 'Content-Type: application/json' -d '{"item":"Widget","total":5}'
+curl http://localhost:8080/orders/{{orderId}} -H 'Authorization: Bearer {{token}}'
+curl http://localhost:8080/legacy/orders/{{orderId}} -H 'Authorization: Bearer {{token}}'
+curl http://localhost:8080/admin/stats -H 'Authorization: Bearer {{token}}'
+curl -X POST http://localhost:8080/auth/refresh -H 'Content-Type: application/json' -d '{"refreshToken":"{{refreshToken}}"}'

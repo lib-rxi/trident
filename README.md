@@ -55,7 +55,9 @@ Intercepting proxies are great for watching traffic, and CLI fuzzers are great f
 - Templates: *Login → use token*, *IDOR check*, *REST login → GraphQL query*.
 
 **Collections: save and re-run**
-- Group requests and flows into collections. Items are links, so edits show up everywhere.
+- Everything you save lives in a collection (there's always a **Default** one), holding both requests and flows. New requests and flows are drafts until you save them (⌘S), and quitting with unsaved work asks first.
+- Requests, flows and collections can be exported to and opened from portable `*.trident.json` files (⇧⌘E / ⌘O), easy to write by hand or with an AI tool. See [docs/FILE_FORMAT.md](docs/FILE_FORMAT.md) and the [JSON Schema](schema/trident.schema.json).
+- Each flow step has its own copy of its request, saved with the flow.
 - **Run collection**, run a ticked selection, or run a single item. Drag to reorder, and switch items off to skip them.
 - **Run as** several sessions (anonymous included) to sweep a whole API for authorization bugs.
 - Collection `{{variables}}` (e.g. `{{baseUrl}}`) and a **stop on first failure** option.
@@ -107,7 +109,7 @@ The bundle ends up in `src-tauri/target/release/bundle/`. On macOS the build is 
 
 ## Quick start
 
-1. **Make a request.** Click **+** next to *Requests* in the sidebar, enter the URL and press **Send** (⌘↵) to check it works.
+1. **Make a request.** Click **+** next to *Collections* in the sidebar, enter the URL and press **Send** (⌘↵) to check it works.
 2. **Mark what to fuzz.** Select part of the URL, a header value or the body and press **Mark** (⌘⇧M). It becomes `§p1§`.
 3. **Add payloads.** Open the **Fuzz** tab, choose a mode, and paste values, load a wordlist or add a built-in list.
 4. **(Optional) Add identities.** Create sessions under *Sessions*, then pick them under **Run as** in the Fuzz tab.
@@ -126,6 +128,7 @@ There's a full walkthrough with examples in [docs/USAGE.md](docs/USAGE.md).
 | ⌘/Ctrl B | Collapse / expand sidebar |
 | ⌘/Ctrl J | Open / close the console |
 | ⌘/Ctrl , | Settings |
+| ⌘/Ctrl S | Save the open request or flow |
 
 ## Project layout
 

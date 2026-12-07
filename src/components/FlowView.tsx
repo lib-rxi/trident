@@ -15,6 +15,7 @@ import {
   applyNodeChanges,
   getBezierPath,
   useReactFlow,
+  useUpdateNodeInternals,
   type Connection,
   type Edge,
   type EdgeProps,
@@ -47,8 +48,9 @@ import {
   type StepState,
   type TargetKind,
 } from '../flows';
+import type { Collection } from '../collections';
 import type { Session } from '../sessions';
-import { newDoc, uid, type ReqDoc, type Settings } from '../types';
+import { kv, METHODS, newDoc, uid, type BodyKind, type Method, type ReqDoc, type Settings } from '../types';
 import { Icon } from './Icon';
 import { ResponseView, statusClass } from './Results';
 
@@ -60,8 +62,10 @@ interface Props {
   settings: Settings;
   addDocs: (d: ReqDoc[]) => void;
   updateDoc: (d: ReqDoc) => void;
-  openDoc: (id: string) => void;
+  openDoc: (id: string, nodeId?: string) => void;
   toast: (m: string) => void;
+  collections: Collection[];
+  addToCollection: (collId: string | 'new', kind: 'request' | 'flow', refId: string) => void;
   /** Set by the console's Open button: load the cached run and select this node. */
   focus?: { nodeId: string | null; nonce: number };
 }
@@ -94,7 +98,10 @@ type NodeData = {
   doc?: ReqDoc;
   step?: StepState;
   missing: string[];
-  session?: Session;
+  running: boolean;
+  onRun: (id: string) => void;
+  onEdit: (id: string) => void;
+  onRemove: (id: string) => void;
 };
 type RNode = Node<NodeData, 'req'>;
 
@@ -117,9 +124,16 @@ function StatusLine({ step }: { step?: StepState }) {
   );
 }
 
-function RequestNode({ data, selected }: NodeProps<RNode>) {
-  const { node, doc, step, missing, session } = data;
+function RequestNode({ id, data, selected }: NodeProps<RNode>) {
+  const { node, doc, step, missing, running, onRun, onEdit, onRemove } = data;
   const m = methodOf(doc);
+  // Output handles come and go as outputs are added/removed; React Flow caches
+  // handle positions, so re-measure or new handles can't be connected.
+  const updateInternals = useUpdateNodeInternals();
+  const handleKey = node.outputs.map((o) => o.id).join('|');
+  useEffect(() => {
+    updateInternals(id);
+  }, [id, handleKey, updateInternals]);
   return (
     <div className={`fnode ${selected ? 'sel' : ''} ${node.disabled ? 'off' : ''} st-${step?.state ?? 'idle'}`}>
       <Handle type="target" position={Position.Left} id="in" className="h-in" />
@@ -127,16 +141,25 @@ function RequestNode({ data, selected }: NodeProps<RNode>) {
         <span className={`fn-verb v-${m}`}>{m}</span>
         <span className="fn-name">{doc?.name ?? 'Missing request'}</span>
         {missing.length > 0 && <span className="miss-dot" title={`Nothing provides ${missing.map((v) => `{{${v}}}`).join(', ')}`} />}
+        <span className="fn-tools nodrag">
+          {doc && (
+            <button className="fn-tool" title="Run step" disabled={running} onClick={(e) => (e.stopPropagation(), onRun(node.id))}>
+              <Icon name="play" size={10} />
+            </button>
+          )}
+          {doc && (
+            <button className="fn-tool" title="Edit request" onClick={(e) => (e.stopPropagation(), onEdit(node.id))}>
+              <Icon name="edit" size={12} />
+            </button>
+          )}
+          <button className="fn-tool danger-text" title="Remove step" onClick={(e) => (e.stopPropagation(), onRemove(node.id))}>
+            <Icon name="trash" size={12} />
+          </button>
+        </span>
       </div>
       <div className="fn-url">{doc ? short(doc.url) || '—' : 'This request was deleted'}</div>
       <div className="fn-meta">
         <StatusLine step={step} />
-        {session && (
-          <span className="fn-session">
-            <span className="sdot" style={{ background: session.color }} />
-            {session.name}
-          </span>
-        )}
       </div>
       <div className="fn-outs">
         {node.outputs.map((o) => {
@@ -214,7 +237,7 @@ function Picker({
         <>
           <input
             autoFocus
-            placeholder="Search requests"
+            placeholder="Copy a saved request in…"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
@@ -223,7 +246,7 @@ function Picker({
             }}
           />
           <ul>
-            {list.length === 0 && <li className="hint">No matching requests</li>}
+            {list.length === 0 && <li className="hint">No saved requests match. Steps get their own copy of what you pick.</li>}
             {list.slice(0, 40).map((d) => (
               <li key={d.id} onClick={() => onPick(d.id)}>
                 <span className={`fn-verb v-${methodOf(d)}`}>{methodOf(d)}</span>
@@ -277,6 +300,72 @@ function Picker({
 
 // -------------------------------------------------------------- inspector
 
+const AUTH = 'authorization';
+function QuickEdit({ doc, save }: { doc: ReqDoc; save: (d: ReqDoc) => void }) {
+  const [d, setD] = useState(doc);
+  useEffect(() => setD(doc), [doc]);
+  // Edits go straight to the step's request; the flow's Save (⌘S) keeps them.
+  const set = (patch: Partial<ReqDoc>) => {
+    const next = { ...d, ...patch };
+    setD(next);
+    save(next);
+  };
+  const authRow = d.headers.find((h) => h.key.toLowerCase() === AUTH);
+  const setAuth = (value: string) =>
+    set({
+      headers: authRow
+        ? value
+          ? d.headers.map((h) => (h.id === authRow.id ? { ...h, value, enabled: true } : h))
+          : d.headers.filter((h) => h.id !== authRow.id)
+        : value
+          ? [...d.headers, kv('Authorization', value)]
+          : d.headers,
+    });
+  const isGql = d.bodyKind === 'graphql';
+  return (
+    <section className="quick-edit">
+      <h4>
+        Request
+      </h4>
+      <div className="qe-fields">
+        <input value={d.name} placeholder="Name" onChange={(e) => set({ name: e.target.value })} />
+        <div className="qe-url">
+          {!isGql && (
+            <select value={d.method} onChange={(e) => set({ method: e.target.value as Method })}>
+              {METHODS.map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
+          )}
+          <input className="mono" value={d.url} placeholder="https://…" onChange={(e) => set({ url: e.target.value })} />
+        </div>
+        <label className="qe-label">Authorization</label>
+        <input className="mono" value={authRow?.value ?? ''} placeholder="Bearer {{token}}" onChange={(e) => setAuth(e.target.value)} />
+        <label className="qe-label">
+          Body
+          {!isGql && (
+            <select className="qe-kind" value={d.bodyKind} onChange={(e) => set({ bodyKind: e.target.value as BodyKind })}>
+              {(['none', 'json', 'form', 'xml', 'text'] as BodyKind[]).map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+          )}
+        </label>
+        {isGql ? (
+          <>
+            <textarea className="mono" rows={6} value={d.gql.query} placeholder="query { … }" onChange={(e) => set({ gql: { ...d.gql, query: e.target.value } })} />
+            <textarea className="mono" rows={3} value={d.gql.variables} placeholder="{}" onChange={(e) => set({ gql: { ...d.gql, variables: e.target.value } })} />
+          </>
+        ) : d.bodyKind === 'form' ? (
+          <p className="hint">Form fields are edited in the full editor.</p>
+        ) : (
+          d.bodyKind !== 'none' && <textarea className="mono" rows={6} value={d.body} onChange={(e) => set({ body: e.target.value })} />
+        )}
+      </div>
+    </section>
+  );
+}
+
 function NodeInspector({
   flow,
   node,
@@ -286,10 +375,10 @@ function NodeInspector({
   commit,
   updateDoc,
   openDoc,
-  runStep,
-  running,
-  remove,
+  collections,
+  addToCollection,
   duplicate,
+  close,
 }: {
   flow: Flow;
   node: FlowNode;
@@ -298,11 +387,11 @@ function NodeInspector({
   sessions: Session[];
   commit: (f: Flow) => void;
   updateDoc: (d: ReqDoc) => void;
-  openDoc: (id: string) => void;
-  runStep: () => void;
-  running: boolean;
-  remove: () => void;
+  openDoc: (id: string, nodeId?: string) => void;
+  collections: Collection[];
+  addToCollection: Props['addToCollection'];
   duplicate: () => void;
+  close: () => void;
 }) {
   const [pickTab, setPickTab] = useState<'body' | 'headers'>('body');
   const setNode = (patch: Partial<FlowNode>) => commit({ ...flow, nodes: flow.nodes.map((n) => (n.id === node.id ? { ...n, ...patch } : n)) });
@@ -327,10 +416,7 @@ function NodeInspector({
   if (!doc)
     return (
       <div className="insp-body">
-        <p className="hint">This node’s request was deleted.</p>
-        <button className="danger" onClick={remove}>
-          <Icon name="trash" size={14} /> Remove node
-        </button>
+        <p className="hint">This node’s request was deleted. Use the trash icon on the node to remove it.</p>
       </div>
     );
 
@@ -339,39 +425,31 @@ function NodeInspector({
       <div className="insp-title">
         <span className={`fn-verb v-${methodOf(doc)}`}>{methodOf(doc)}</span>
         <strong className="grow ellipsis">{doc.name}</strong>
-      </div>
-      <div className="hint ellipsis">{short(doc.url)}</div>
-      <div className="insp-actions">
-        <button className="small" onClick={runStep} disabled={running} title="Run only this step, using the last values from earlier steps">
-          <Icon name="play" size={11} /> Run step
+        <button className="icon-btn" title="Open the full request editor" onClick={() => openDoc(doc.id, node.id)}>
+          <Icon name="expand" size={13} />
         </button>
-        <button className="small" onClick={() => openDoc(doc.id)}>
-          Edit request
-        </button>
-        <button className="small icon-only" title="Duplicate (⌘D)" onClick={duplicate}>
+        <button className="icon-btn" title="Duplicate (⌘D)" onClick={duplicate}>
           <Icon name="copy" size={13} />
         </button>
-        <button className="small icon-only danger-text" title="Remove (Delete)" onClick={remove}>
-          <Icon name="trash" size={13} />
+        <button className="icon-btn" title="Close" onClick={close}>
+          <Icon name="close" size={13} />
         </button>
       </div>
+      <QuickEdit key={doc.id} doc={doc} save={updateDoc} />
+      <select className="add-coll" value="" title="Copy this step’s request into a collection as a request of its own" onChange={(e) => e.target.value && addToCollection(e.target.value, 'request', doc.id)}>
+        <option value="">Save as request in…</option>
+        {collections.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+        <option value="new">New collection…</option>
+      </select>
       <label className="switch-row">
         <input type="checkbox" checked={!node.disabled} onChange={(e) => setNode({ disabled: !e.target.checked })} />
         <span className="switch" />
         <span>{node.disabled ? 'Skipped when the flow runs' : 'Runs with the flow'}</span>
       </label>
-
-      <section>
-        <h4>Send as</h4>
-        <select value={doc.sessionId ?? ''} onChange={(e) => updateDoc({ ...doc, sessionId: e.target.value || null })}>
-          <option value="">No session</option>
-          {sessions.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
-      </section>
 
       {(incoming.length > 0 || missing.length > 0) && (
         <section>
@@ -387,7 +465,7 @@ function NodeInspector({
           ))}
           {missing.length > 0 && (
             <div className="warn-box">
-              Nothing provides {missing.map((v) => `{{${v}}}`).join(', ')}. Wire an output into it, or add it as a session variable.
+              Nothing provides {missing.map((v) => `{{${v}}}`).join(', ')}. Wire an output into it, or add it as a variable of the flow’s session.
             </div>
           )}
         </section>
@@ -590,6 +668,7 @@ function Canvas(props: Props) {
   const rf = useReactFlow();
   const wrapRef = useRef<HTMLDivElement>(null);
   const [sel, setSel] = useState<{ kind: 'node' | 'edge'; id: string } | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const cached = runCache.get(flow.id);
   const [steps, setSteps] = useState<Record<string, StepState>>(cached?.steps ?? {});
   const [order, setOrder] = useState<string[]>(cached?.order ?? []);
@@ -697,9 +776,22 @@ function Canvas(props: Props) {
     }
   };
   const stop = () => invoke('stop_flow').catch(() => {});
+  const runRef = useRef(run);
+  runRef.current = run;
 
   // ---- graph edits
-  const addNode = (docId: string, at: { x: number; y: number }, from?: { node: string; handle: string | null }) => {
+  /** Every step owns its request: anything added from a collection is copied into the flow. */
+  const own = (d: ReqDoc): ReqDoc => ({ ...d, owner: { kind: 'flow', id: flow.id } });
+  const adopt = (id: string): string | null => {
+    const d = docs.find((x) => x.id === id);
+    if (!d) return null;
+    const c = { ...structuredClone(d), id: uid(), owner: { kind: 'flow' as const, id: flow.id } };
+    addDocs([c]);
+    return c.id;
+  };
+  const addNode = (srcId: string, at: { x: number; y: number }, from?: { node: string; handle: string | null }, fresh = false) => {
+    const docId = fresh ? srcId : adopt(srcId);
+    if (!docId) return;
     const n: FlowNode = { id: uid(), docId, x: at.x, y: at.y, disabled: false, outputs: [] };
     let edges = flow.edges;
     if (from) {
@@ -721,10 +813,13 @@ function Canvas(props: Props) {
     });
     setSel(null);
   };
+  const removeRef = useRef(removeIds);
+  removeRef.current = removeIds;
   const duplicate = (id: string) => {
     const n = flow.nodes.find((x) => x.id === id);
     if (!n) return;
-    const copy: FlowNode = { ...structuredClone(n), id: uid(), x: n.x + 40, y: n.y + 40, outputs: n.outputs.map((o) => ({ ...o, id: uid() })) };
+    const docId = adopt(n.docId) ?? n.docId;
+    const copy: FlowNode = { ...structuredClone(n), id: uid(), docId, x: n.x + 40, y: n.y + 40, outputs: n.outputs.map((o) => ({ ...o, id: uid() })) };
     commit({ ...flow, nodes: [...flow.nodes, copy] });
     setSel({ kind: 'node', id: copy.id });
   };
@@ -765,12 +860,15 @@ function Canvas(props: Props) {
             doc,
             step: steps[n.id],
             missing: doc ? missingVars(flow, n, doc, sessions) : [],
-            session: sessions.find((s) => s.id === doc?.sessionId),
+            running,
+            onRun: (id: string) => runRef.current(id),
+            onEdit: (id: string) => (setSel({ kind: 'node', id }), setEditing(id)),
+            onRemove: (id: string) => removeRef.current([id], []),
           },
         };
       });
     });
-  }, [flow, docs, sessions, steps, sel]);
+  }, [flow, docs, sessions, steps, sel, running]);
 
   const selectEdge = useCallback((id: string) => setSel({ kind: 'edge', id }), []);
   const rfEdges: REdge[] = useMemo(
@@ -828,6 +926,13 @@ function Canvas(props: Props) {
   const onConnectEnd = (event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
     if (state.isValid || !state.fromNode || state.fromHandle?.type !== 'source') return;
     const pt = 'changedTouches' in event ? event.changedTouches[0] : event;
+    // Dropped on a node's body rather than its tiny input dot: connect anyway.
+    const el = document.elementFromPoint(pt.clientX, pt.clientY)?.closest('.react-flow__node') as HTMLElement | null;
+    const targetId = el?.dataset.id;
+    if (targetId && targetId !== state.fromNode.id && flow.nodes.some((n) => n.id === targetId)) {
+      onConnect({ source: state.fromNode.id, sourceHandle: state.fromHandle.id ?? null, target: targetId, targetHandle: 'in' });
+      return;
+    }
     openPickerAt(pt.clientX, pt.clientY, { node: state.fromNode.id, handle: state.fromHandle?.id ?? null });
   };
 
@@ -859,18 +964,18 @@ function Canvas(props: Props) {
   const applyTemplate = (id: string) => {
     const t = FLOW_TEMPLATES.find((x) => x.id === id)!;
     const { flow: f, docs: newDocs } = t.build();
-    addDocs(newDocs);
+    addDocs(newDocs.map(own));
     const dy = flow.nodes.length ? Math.max(...flow.nodes.map((n) => n.y)) + 220 : 0;
     commit({ ...flow, name: flow.nodes.length ? flow.name : f.name, nodes: [...flow.nodes, ...f.nodes.map((n) => ({ ...n, y: n.y + dy }))], edges: [...flow.edges, ...f.edges] });
     setTimeout(() => rf.fitView({ padding: 0.3, duration: 300 }), 50);
   };
 
-  const selNode = sel?.kind === 'node' ? flow.nodes.find((n) => n.id === sel.id) : undefined;
+  const selNode = editing ? flow.nodes.find((n) => n.id === editing) : undefined;
   const selEdge = sel?.kind === 'edge' ? flow.edges.find((e) => e.id === sel.id) : undefined;
   const focused = focusStep ? steps[focusStep] : undefined;
 
   return (
-    <div className="flow-layout">
+    <div className={`flow-layout ${selNode || selEdge ? '' : 'no-insp'}`}>
       <div className="flow-main">
         <div
           className="flow-canvas"
@@ -896,7 +1001,7 @@ function Canvas(props: Props) {
             colorMode="dark"
             onNodesChange={onNodesChange}
             onEdgesChange={(changes) => {
-              for (const c of changes) if (c.type === 'select' && c.selected) setSel({ kind: 'edge', id: c.id });
+              for (const c of changes) if (c.type === 'select' && c.selected) (setSel({ kind: 'edge', id: c.id }), setEditing(null));
             }}
             onNodeDragStart={() => {
               past.current = [...past.current.slice(-99), flowRef.current];
@@ -904,8 +1009,10 @@ function Canvas(props: Props) {
             }}
             onConnect={onConnect}
             onConnectEnd={onConnectEnd}
+            connectionRadius={40}
             onDelete={({ nodes, edges }) => removeIds(nodes.map((n) => n.id), edges.map((e) => e.id))}
             onPaneClick={() => (setSel(null), setPicker(null))}
+            onNodeDoubleClick={(_, n) => setEditing(n.id)}
             deleteKeyCode={['Backspace', 'Delete']}
             zoomOnDoubleClick={false}
             fitView
@@ -936,6 +1043,23 @@ function Canvas(props: Props) {
               </button>
             </Panel>
             <Panel position="top-right" className="flow-toolbar">
+              <select className="add-coll" value={flow.sessionId ?? ''} title="Session every step is sent as" onChange={(e) => commit({ ...flow, sessionId: e.target.value || null })}>
+                <option value="">Send as: no session</option>
+                {sessions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    Send as: {s.name}
+                  </option>
+                ))}
+              </select>
+              <select className="add-coll" value="" title={flow.collectionId ? 'Move this flow to another collection' : 'Save this flow (and its steps) into a collection'} onChange={(e) => e.target.value && props.addToCollection(e.target.value, 'flow', flow.id)}>
+                <option value="">{flow.collectionId ? 'Move to…' : 'Save to…'}</option>
+                {props.collections.map((c) => (
+                  <option key={c.id} value={c.id} disabled={c.id === flow.collectionId}>
+                    {c.name}
+                  </option>
+                ))}
+                <option value="new">New collection…</option>
+              </select>
               {running ? (
                 <button className="stop-btn small" onClick={stop}>
                   <Icon name="stop" size={11} /> Stop
@@ -970,19 +1094,19 @@ function Canvas(props: Props) {
             <Picker
               x={picker.x}
               y={picker.y}
-              docs={docs}
+              docs={docs.filter((d) => d.owner.kind === 'collection')}
               onClose={() => setPicker(null)}
               onPick={(id) => addNode(id, picker.at, picker.from)}
               onNew={(kind) => {
-                const d = newRequest(kind);
+                const d = own(newRequest(kind));
                 addDocs([d]);
-                addNode(d.id, picker.at, picker.from);
+                addNode(d.id, picker.at, picker.from, true);
               }}
               onCurl={(text) => {
                 const d = docFromCurl(text);
                 if (!d) return 'That doesn’t look like a curl command. Copy it from DevTools → Copy as cURL.';
-                addDocs([d]);
-                addNode(d.id, picker.at, picker.from);
+                addDocs([own(d)]);
+                addNode(d.id, picker.at, picker.from, true);
                 toast(`Imported ${d.name}`);
                 return null;
               }}
@@ -1042,69 +1166,28 @@ function Canvas(props: Props) {
         </div>
       </div>
 
-      <aside className="inspector">
-        {selNode ? (
-          <NodeInspector
-            flow={flow}
-            node={selNode}
-            doc={docs.find((d) => d.id === selNode.docId)}
-            step={steps[selNode.id]}
-            sessions={sessions}
-            commit={commit}
-            updateDoc={updateDoc}
-            openDoc={openDoc}
-            runStep={() => run(selNode.id)}
-            running={running}
-            remove={() => removeIds([selNode.id], [])}
-            duplicate={() => duplicate(selNode.id)}
-          />
-        ) : selEdge ? (
-          <EdgeInspector flow={flow} edge={selEdge} docs={docs} steps={steps} commit={commit} remove={() => removeIds([], [selEdge.id])} />
-        ) : (
-          <div className="insp-body">
-            <div className="insp-title">
-              <Icon name="flow" size={15} />
-              <strong>How flows work</strong>
-            </div>
-            <ol className="howto">
-              <li>
-                <strong>Add requests</strong>: drag from the sidebar, double-click the canvas, or paste a cURL.
-              </li>
-              <li>
-                <strong>Add outputs</strong>: select a step, run it, and click a value in its response.
-              </li>
-              <li>
-                <strong>Wire</strong>: drag from an output dot to the next request, then choose where the value goes.
-              </li>
-              <li>
-                <strong>Run</strong> the flow. Values are re-extracted every time.
-              </li>
-            </ol>
-            <h4>Templates</h4>
-            {FLOW_TEMPLATES.map((t) => (
-              <button key={t.id} className="tpl" onClick={() => applyTemplate(t.id)}>
-                <strong>{t.title}</strong>
-                <span>{t.blurb}</span>
-              </button>
-            ))}
-            <h4>Shortcuts</h4>
-            <div className="keys">
-              <span>
-                <kbd>⌘↵</kbd> run
-              </span>
-              <span>
-                <kbd>⌫</kbd> delete
-              </span>
-              <span>
-                <kbd>⌘D</kbd> duplicate
-              </span>
-              <span>
-                <kbd>⌘Z</kbd> undo
-              </span>
-            </div>
-          </div>
-        )}
-      </aside>
+      {(selNode || selEdge) && (
+        <aside className="inspector">
+          {selNode ? (
+            <NodeInspector
+              flow={flow}
+              node={selNode}
+              doc={docs.find((d) => d.id === selNode.docId)}
+              step={steps[selNode.id]}
+              sessions={sessions}
+              commit={commit}
+              updateDoc={updateDoc}
+              openDoc={openDoc}
+              collections={props.collections}
+              addToCollection={props.addToCollection}
+              duplicate={() => duplicate(selNode.id)}
+              close={() => setEditing(null)}
+            />
+          ) : (
+            selEdge && <EdgeInspector flow={flow} edge={selEdge} docs={docs} steps={steps} commit={commit} remove={() => removeIds([], [selEdge.id])} />
+          )}
+        </aside>
+      )}
     </div>
   );
 }

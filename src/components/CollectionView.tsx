@@ -33,6 +33,10 @@ interface Props {
   /** Set by the console's Open button: expand this item's row. */
   consoleFocus?: { itemId: string; runId: string; nonce: number };
   toast?: (m: string) => void;
+  /** Bring a request/flow from elsewhere into this collection (copy a request, save or move a flow). Returns the id to reference. */
+  bringIn: (kind: CollectionItem['kind'], refId: string) => string | null;
+  /** Remove an item; deletes the request/flow it owns (asking first). Resolves false if cancelled. */
+  removeItem: (it: CollectionItem) => Promise<boolean>;
 }
 
 /** Last run per collection, kept across navigation. */
@@ -43,7 +47,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type Who = { label: string; variant: Variant | null | 'own'; color: string };
 
-export function CollectionView({ collection, onChange, docs, flows, sessions, settings, openDoc, openFlow, consoleFocus, toast }: Props) {
+export function CollectionView({ collection, onChange, docs, flows, sessions, settings, openDoc, openFlow, consoleFocus, toast, bringIn, removeItem }: Props) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [focus, setFocus] = useState<string | null>(null);
   const [run, setRun] = useState<CollectionRun | null>(runCache.get(collection.id) ?? null);
@@ -81,7 +85,10 @@ export function CollectionView({ collection, onChange, docs, flows, sessions, se
   const flowOf = (i: CollectionItem) => (i.kind === 'flow' ? flows.find((f) => f.id === i.refId) : undefined);
   const nameOf = (i: CollectionItem) => (i.kind === 'request' ? docOf(i)?.name : flowOf(i)?.name) ?? 'Missing item';
 
-  const addRef = (kind: CollectionItem['kind'], refId: string, before?: string) => {
+  const addRef = (kind: CollectionItem['kind'], src: string, before?: string) => {
+    const refId = bringIn(kind, src);
+    setAdding(false);
+    if (!refId) return;
     const it = newItem(kind, refId);
     const items = [...collection.items];
     const at = before ? items.findIndex((x) => x.id === before) : -1;
@@ -261,7 +268,7 @@ export function CollectionView({ collection, onChange, docs, flows, sessions, se
   const who = identities();
   const total = collection.items.filter((i) => i.enabled).length * who.length;
   const pickable = [
-    ...docs.map((d) => ({ kind: 'request' as const, id: d.id, name: d.name, tag: methodOf(d) })),
+    ...docs.filter((d) => d.owner.kind !== 'flow').map((d) => ({ kind: 'request' as const, id: d.id, name: d.name, tag: methodOf(d) })),
     ...flows.map((f) => ({ kind: 'flow' as const, id: f.id, name: f.name, tag: 'FLOW' })),
   ];
 
@@ -414,10 +421,10 @@ export function CollectionView({ collection, onChange, docs, flows, sessions, se
                   </label>
                   <button
                     className="icon-btn"
-                    title="Remove from collection"
-                    onClick={(e) => {
+                    title="Remove (deletes the request or flow unless another row runs it too)"
+                    onClick={async (e) => {
                       e.stopPropagation();
-                      set({ items: collection.items.filter((x) => x.id !== it.id) });
+                      if (!(await removeItem(it))) return;
                       if (focus === it.id) setFocus(null);
                     }}
                   >

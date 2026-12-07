@@ -29,6 +29,10 @@ export interface Collection {
   stopOnFail: boolean;
 }
 
+/** The collection that always exists: Save puts new requests and flows here. */
+export const DEFAULT_COLLECTION_ID = 'default';
+export const defaultCollection = (): Collection => ({ ...newCollection('Default'), id: DEFAULT_COLLECTION_ID });
+
 export const newCollection = (name = 'New collection'): Collection => ({ id: uid(), name, items: [], sessionIds: [], vars: [], stopOnFail: false });
 
 export const newItem = (kind: CollectionItem['kind'], refId: string): CollectionItem => ({ id: uid(), kind, refId, enabled: true, checks: [] });
