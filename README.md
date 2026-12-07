@@ -55,12 +55,23 @@ Intercepting proxies are great for watching traffic, and CLI fuzzers are great f
 - Templates: *Login → use token*, *IDOR check*, *REST login → GraphQL query*.
 
 **Collections: save and re-run**
-- Group requests and flows into collections. Items are links, so edits show up everywhere.
+- Everything you save lives in a collection (there's always a **Default** one), holding both requests and flows. New requests and flows are drafts until you save them (⌘S), and quitting with unsaved work asks first.
+- Requests, flows and collections can be exported to and opened from portable `*.trident.json` files (⇧⌘E / ⌘O), easy to write by hand or with an AI tool. See [docs/FILE_FORMAT.md](docs/FILE_FORMAT.md) and the [JSON Schema](schema/trident.schema.json).
+- Each flow step has its own copy of its request, saved with the flow.
 - **Run collection**, run a ticked selection, or run a single item. Drag to reorder, and switch items off to skip them.
 - **Run as** several sessions (anonymous included) to sweep a whole API for authorization bugs.
 - Collection `{{variables}}` (e.g. `{{baseUrl}}`) and a **stop on first failure** option.
 - **Checks** per request: status is or is in (`2xx`), body contains or doesn't contain, JSON path equals or exists, faster than N ms. A flow passes when every step succeeds.
 - A run report with pass/fail per item and session. Expand any row for its checks and the full response, step by step for flows.
+
+**Console: monitoring and logs**
+- A live log of every request Trident sends: one-off sends, fuzz runs, flow steps and collection runs. Open it with ⌘J.
+- A monitoring strip with req/s, p50/p95 latency, error rate and status mix.
+- Fuzz runs collapse into one live row. Flow runs are groups showing each step and the values passed between them.
+- Click an entry for its summary, timing (TTFB vs download), response, exact request and cURL. Replay it or copy it.
+- **Open** jumps back to where the entry came from: the request editor with that response, the flow canvas with that run, the collection report or the fuzz results.
+
+<p align="center"><img src="docs/images/console.png" alt="Trident console" width="900" /></p>
 
 **Throttling and results**
 - Set concurrency, a global delay between requests, random jitter, timeouts and a cap on requests per run. It backs off automatically on `429` (honouring `Retry-After`) and can route through a proxy (Burp, ZAP, mitmproxy).
@@ -98,7 +109,7 @@ The bundle ends up in `src-tauri/target/release/bundle/`. On macOS the build is 
 
 ## Quick start
 
-1. **Make a request.** Click **+** next to *Requests* in the sidebar, enter the URL and press **Send** (⌘↵) to check it works.
+1. **Make a request.** Click **+** next to *Collections* in the sidebar, enter the URL and press **Send** (⌘↵) to check it works.
 2. **Mark what to fuzz.** Select part of the URL, a header value or the body and press **Mark** (⌘⇧M). It becomes `§p1§`.
 3. **Add payloads.** Open the **Fuzz** tab, choose a mode, and paste values, load a wordlist or add a built-in list.
 4. **(Optional) Add identities.** Create sessions under *Sessions*, then pick them under **Run as** in the Fuzz tab.
@@ -115,14 +126,17 @@ There's a full walkthrough with examples in [docs/USAGE.md](docs/USAGE.md).
 | ⌘/Ctrl ↵ | Send once |
 | ⌘/Ctrl ⇧ ↵ | Start fuzzing |
 | ⌘/Ctrl B | Collapse / expand sidebar |
+| ⌘/Ctrl J | Open / close the console |
 | ⌘/Ctrl , | Settings |
+| ⌘/Ctrl S | Save the open request or flow |
 
 ## Project layout
 
 ```
 src-tauri/src/engine.rs   Rust engine: payload generation, §marker§ substitution,
                           sessions, throttling, HTTP (reqwest + tokio)
-src-tauri/src/lib.rs      Tauri commands: start_fuzz, stop_fuzz, send_once
+src-tauri/src/console.rs  console log: bounded history of requests, runs and logs
+src-tauri/src/lib.rs      Tauri commands: start_fuzz, stop_fuzz, send_once, console_*
 src/                      React + TypeScript UI
   components/             editor, GraphQL, fuzz, sessions, results, settings
   sessions.ts             token types, JWT decode, paste detection

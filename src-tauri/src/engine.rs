@@ -95,6 +95,9 @@ pub struct FuzzJob {
     pub settings: Settings,
     #[serde(default)]
     pub variants: Vec<Variant>,
+    /// Where this came from, for the console. `None` keeps it out of the console.
+    #[serde(default)]
+    pub console: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -113,6 +116,8 @@ pub struct FuzzResult {
     pub words: usize,
     pub lines: usize,
     pub time_ms: u64,
+    /// Time until the response headers arrived.
+    pub ttfb_ms: u64,
     pub content_type: Option<String>,
     pub headers: Vec<(String, String)>,
     pub body: String,
@@ -411,6 +416,7 @@ pub(crate) async fn send(
             rb = rb.body(b);
         }
         let resp = rb.send().await.map_err(|e| err_chain(&e))?;
+        let ttfb = start.elapsed().as_millis() as u64;
         let status = resp.status().as_u16();
         let hdrs: Vec<(String, String)> = resp
             .headers()
@@ -418,13 +424,14 @@ pub(crate) async fn send(
             .map(|(k, v)| (k.to_string(), String::from_utf8_lossy(v.as_bytes()).into_owned()))
             .collect();
         let bytes = resp.bytes().await.map_err(|e| err_chain(&e))?;
-        Ok::<_, String>((status, hdrs, bytes))
+        Ok::<_, String>((status, hdrs, bytes, ttfb))
     }
     .await;
     res.time_ms = start.elapsed().as_millis() as u64;
 
     match outcome {
-        Ok((status, hdrs, bytes)) => {
+        Ok((status, hdrs, bytes, ttfb)) => {
+            res.ttfb_ms = ttfb;
             let text = String::from_utf8_lossy(&bytes);
             res.status = Some(status);
             res.length = bytes.len();
@@ -489,6 +496,7 @@ pub async fn run(app: AppHandle, job: FuzzJob, cancel: Arc<AtomicBool>) {
             return;
         }
     };
+    let group = job.console.as_ref().and_then(|s| crate::console::group_start(s, total));
     let job = Arc::new(job);
     let sem = Arc::new(Semaphore::new(job.settings.concurrency.clamp(1, 512)));
     let gate = Arc::new(Mutex::new(Instant::now()));
@@ -507,8 +515,8 @@ pub async fn run(app: AppHandle, job: FuzzJob, cancel: Arc<AtomicBool>) {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let (client, job, app, sent, gate, cancel) =
-            (client.clone(), job.clone(), app.clone(), sent.clone(), gate.clone(), cancel.clone());
+        let (client, job, app, sent, gate, cancel, group) =
+            (client.clone(), job.clone(), app.clone(), sent.clone(), gate.clone(), cancel.clone(), group.clone());
         set.spawn(async move {
             let _permit = permit;
             // Sessions vary fastest so the same payload under each identity
@@ -540,12 +548,18 @@ pub async fn run(app: AppHandle, job: FuzzJob, cancel: Arc<AtomicBool>) {
                 r.retries = attempt;
                 sent.fetch_add(1, Ordering::Relaxed);
                 let _ = app.emit("fuzz://result", &r);
+                if let Some(g) = &group {
+                    crate::console::group_tick(g, &r);
+                }
                 break;
             }
         });
         while set.try_join_next().is_some() {}
     }
     while set.join_next().await.is_some() {}
+    if let Some(g) = &group {
+        crate::console::group_end(g, cancel.load(Ordering::Relaxed));
+    }
 
     let _ = app.emit(
         "fuzz://done",
@@ -653,6 +667,7 @@ mod tests {
                 follow_redirects: false, insecure_tls: false, proxy: String::new(), backoff_on_429: false,
                 body_preview_bytes: 65536,
             },
+            console: None,
         };
         let client = build_client(&job.settings).unwrap();
         let r = send(&client, &job, 0, payloads_at(&job.markers, job.mode, 0), job.variants.first()).await;

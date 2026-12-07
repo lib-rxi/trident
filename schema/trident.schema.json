@@ -1,0 +1,197 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/lib-rxi/trident/main/schema/trident.schema.json",
+  "title": "Trident file",
+  "description": "One request, flow or collection for Trident (*.trident.json). See docs/FILE_FORMAT.md.",
+  "type": "object",
+  "required": ["trident", "kind"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "trident": { "const": 1, "description": "Format version." },
+    "kind": { "enum": ["request", "flow", "collection"] }
+  },
+  "oneOf": [
+    { "properties": { "kind": { "const": "request" }, "request": { "$ref": "#/$defs/request" } }, "required": ["request"] },
+    { "properties": { "kind": { "const": "flow" }, "flow": { "$ref": "#/$defs/flow" } }, "required": ["flow"] },
+    { "properties": { "kind": { "const": "collection" }, "collection": { "$ref": "#/$defs/collection" } }, "required": ["collection"] }
+  ],
+  "$defs": {
+    "kvs": {
+      "description": "Name → value, or a list when order, duplicate keys or disabled rows matter.",
+      "oneOf": [
+        { "type": "object", "additionalProperties": { "type": "string" } },
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["key", "value"],
+            "properties": { "key": { "type": "string" }, "value": { "type": "string" }, "enabled": { "type": "boolean", "default": true } },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "request": {
+      "type": "object",
+      "required": ["url"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "method": { "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"], "default": "GET" },
+        "url": { "type": "string", "description": "May contain {{variables}} and §markers§." },
+        "params": { "$ref": "#/$defs/kvs" },
+        "headers": { "$ref": "#/$defs/kvs" },
+        "body": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["kind", "text"],
+              "additionalProperties": false,
+              "properties": { "kind": { "enum": ["json", "xml", "text"] }, "text": { "type": "string" } }
+            },
+            {
+              "type": "object",
+              "required": ["kind", "fields"],
+              "additionalProperties": false,
+              "properties": { "kind": { "const": "form" }, "fields": { "$ref": "#/$defs/kvs" } }
+            },
+            {
+              "type": "object",
+              "required": ["kind", "query"],
+              "additionalProperties": false,
+              "properties": {
+                "kind": { "const": "graphql" },
+                "query": { "type": "string" },
+                "variables": { "description": "Object, or JSON text." },
+                "operationName": { "type": "string" }
+              }
+            }
+          ]
+        },
+        "markers": {
+          "type": "object",
+          "description": "Fuzz markers used as §name§.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "values": { "oneOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "string", "description": "One payload per line." }] },
+              "default": { "type": "string" },
+              "encoding": { "enum": ["auto", "none", "url", "json", "base64"], "default": "auto" }
+            }
+          }
+        },
+        "mode": { "enum": ["sniper", "batteringRam", "pitchfork", "clusterbomb"], "default": "sniper" },
+        "autoHeaders": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "uaPreset": { "type": "string" },
+            "customUa": { "type": "string" },
+            "browserLike": { "type": "boolean" }
+          }
+        },
+        "session": { "type": "string", "description": "Name of a Trident session to send as." },
+        "fuzzSessions": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "flow": {
+      "type": "object",
+      "required": ["steps"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "session": { "type": "string", "description": "Session every step is sent as." },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "request"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string", "description": "Unique in this flow; wires refer to it." },
+              "request": { "$ref": "#/$defs/request" },
+              "outputs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["name"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": { "type": "string" },
+                    "from": { "enum": ["json", "header", "cookie", "regex", "status"], "default": "json" },
+                    "path": { "type": "string", "description": "JSON path (data.token), header/cookie name, or regex with one group." }
+                  }
+                }
+              },
+              "disabled": { "type": "boolean" },
+              "x": { "type": "number" },
+              "y": { "type": "number" }
+            }
+          }
+        },
+        "wires": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["from", "output", "to"],
+            "additionalProperties": false,
+            "properties": {
+              "from": { "type": "string", "description": "Step id." },
+              "output": { "type": "string", "description": "Output name on the from step." },
+              "to": { "type": "string", "description": "Step id." },
+              "into": {
+                "type": "object",
+                "description": "Default: fills {{<output>}} in the target request.",
+                "required": ["kind", "name"],
+                "additionalProperties": false,
+                "properties": { "kind": { "enum": ["var", "header", "query", "gqlVar", "jsonBody"] }, "name": { "type": "string" } }
+              },
+              "prefix": { "type": "string" },
+              "suffix": { "type": "string" },
+              "encoding": { "enum": ["", "url", "base64"] }
+            }
+          }
+        }
+      }
+    },
+    "collection": {
+      "type": "object",
+      "required": ["items"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "vars": { "$ref": "#/$defs/kvs" },
+        "sessions": { "type": "array", "items": { "type": "string" }, "description": "Session names to run every item as." },
+        "stopOnFail": { "type": "boolean" },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "oneOf": [{ "required": ["request"] }, { "required": ["flow"] }],
+            "additionalProperties": false,
+            "properties": {
+              "request": { "$ref": "#/$defs/request" },
+              "flow": { "$ref": "#/$defs/flow" },
+              "enabled": { "type": "boolean", "default": true },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["kind"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": { "enum": ["status", "statusClass", "bodyContains", "bodyNotContains", "jsonEquals", "jsonExists", "maxTime"] },
+                    "path": { "type": "string" },
+                    "value": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

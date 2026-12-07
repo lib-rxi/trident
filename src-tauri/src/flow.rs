@@ -1,6 +1,7 @@
 //! Flows: run a graph of requests in dependency order, extract values from
 //! each response and feed them into later requests.
 
+use crate::console;
 use crate::engine::{self, BodyKind, Ctx, FuzzJob, FuzzResult, HeaderKV, Marker, Mode, RequestTemplate, Settings, Variant};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -80,6 +81,9 @@ pub struct FlowJob {
     pub only: Option<String>,
     #[serde(default)]
     pub seed: HashMap<String, BTreeMap<String, Value>>,
+    /// Where this came from, for the console. `None` keeps it out of the console.
+    #[serde(default)]
+    pub console: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -309,6 +313,7 @@ pub fn prepare(step: &Step, outputs: &HashMap<String, BTreeMap<String, Value>>, 
         mode: Mode::Sniper,
         settings: Settings { concurrency: 1, ..dummy_settings() },
         variants: vec![variant],
+        console: None,
     };
     Ok((job, applied))
 }
@@ -331,6 +336,59 @@ fn dummy_settings() -> Settings {
 /// Runs the steps in dependency order, reporting each step through `on`.
 /// Returns whether the run was cancelled.
 pub async fn execute<F: FnMut(StepEvent)>(job: &FlowJob, cancel: &AtomicBool, mut on: F) -> Result<bool, String> {
+    let Some(src) = job.console.clone() else {
+        return execute_inner(job, cancel, on).await;
+    };
+    let names: HashMap<String, String> = job.steps.iter().map(|s| (s.id.clone(), s.name.clone())).collect();
+    let total = job.steps.iter().filter(|s| !s.disabled && job.only.as_ref().map_or(true, |o| o == &s.id)).count() as u64;
+    let group = console::group_start(&src, total);
+    let res = execute_inner(job, cancel, |ev| {
+        if ev.state != "running" {
+            if let Some(g) = group.as_deref() {
+                let name = names.get(&ev.node_id).cloned().unwrap_or_default();
+                let step_src = console::with(&src, &[("nodeId", Value::from(ev.node_id.clone())), ("label", Value::from(name.clone()))]);
+                for (k, v) in &ev.inputs {
+                    console::log(&step_src, Some(g), "info", format!("{name}: used {k} = {}", short(v)));
+                }
+                if let Some(r) = &ev.result {
+                    console::request(&step_src, Some(g), r);
+                    console::group_tick(g, r);
+                }
+                for (k, v) in &ev.outputs {
+                    console::log(&step_src, Some(g), "info", format!("{name}: extracted {k} = {}", short(&as_text(v))));
+                }
+                if ev.state == "failed" {
+                    console::group_mark_bad(g);
+                    let why = ev.error.clone().unwrap_or_else(|| ev.result.as_ref().and_then(|r| r.status).map_or("failed".into(), |s| format!("HTTP {s}")));
+                    console::log(&step_src, Some(g), "error", format!("{name}: {why}"));
+                }
+            }
+        }
+        on(ev)
+    })
+    .await;
+    if let Some(g) = group.as_deref() {
+        match &res {
+            Ok(c) => console::group_end(g, *c),
+            Err(e) => {
+                console::group_mark_bad(g);
+                console::log(&src, Some(g), "error", e.clone());
+                console::group_end(g, false);
+            }
+        }
+    }
+    res
+}
+
+fn short(s: &str) -> String {
+    if s.chars().count() > 120 {
+        format!("{}…", s.chars().take(120).collect::<String>())
+    } else {
+        s.to_string()
+    }
+}
+
+async fn execute_inner<F: FnMut(StepEvent)>(job: &FlowJob, cancel: &AtomicBool, mut on: F) -> Result<bool, String> {
     let order = order(&job.steps)?;
     let client = engine::build_client(&job.settings)?;
     let names: HashMap<String, String> = job.steps.iter().map(|s| (s.id.clone(), s.name.clone())).collect();

@@ -1,7 +1,9 @@
+mod console;
 mod engine;
 mod flow;
 
 use engine::{FuzzJob, FuzzResult};
+use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -9,6 +11,43 @@ use std::sync::{Arc, Mutex};
 struct AppState {
     cancel: Mutex<Option<Arc<AtomicBool>>>,
     flow_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    /// .trident.json files the OS asked us to open before the UI was ready to take them.
+    opened: Mutex<Vec<String>>,
+}
+
+fn is_trident_file(p: &str) -> bool {
+    p.to_ascii_lowercase().ends_with(".json")
+}
+
+/// Queues files to open and tells the UI; it drains them with `take_opened_files`.
+fn queue_open(app: &tauri::AppHandle, paths: Vec<String>) {
+    let paths: Vec<String> = paths.into_iter().filter(|p| is_trident_file(p)).collect();
+    if paths.is_empty() {
+        return;
+    }
+    app.state::<AppState>().opened.lock().unwrap().extend(paths);
+    let _ = app.emit("open-files", ());
+}
+
+#[tauri::command]
+fn take_opened_files(state: tauri::State<'_, AppState>) -> Vec<String> {
+    std::mem::take(&mut *state.opened.lock().unwrap())
+}
+
+/// Reads a Trident file the user picked or opened. Capped so a wrong pick can't hang the UI.
+#[tauri::command]
+fn read_text_file(path: String) -> Result<String, String> {
+    let meta = std::fs::metadata(&path).map_err(|e| format!("{path}: {e}"))?;
+    if meta.len() > 32 * 1024 * 1024 {
+        return Err(format!("{path} is too large to open ({} MB)", meta.len() / (1024 * 1024)));
+    }
+    std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))
+}
+
+/// Writes an export to the path the user chose in the save dialog.
+#[tauri::command]
+fn write_text_file(path: String, contents: String) -> Result<(), String> {
+    std::fs::write(&path, contents).map_err(|e| format!("{path}: {e}"))
 }
 
 /// Starts a fuzz run in the background. Results stream to the UI as
@@ -42,7 +81,11 @@ fn stop_fuzz(state: tauri::State<'_, AppState>) {
 /// Sends one request, with every fuzz variable set to its default value.
 #[tauri::command]
 async fn send_once(job: FuzzJob) -> Result<FuzzResult, String> {
-    engine::send_single(&job).await
+    let r = engine::send_single(&job).await?;
+    if let Some(src) = &job.console {
+        console::request(src, None, &r);
+    }
+    Ok(r)
 }
 
 /// Runs a flow (or one step of it). Progress streams as `flow://step`
@@ -75,11 +118,51 @@ fn stop_flow(state: tauri::State<'_, AppState>) {
     }
 }
 
+/// Quits for real, after the UI has dealt with unsaved work. `exit(0)` carries a
+/// code, so the `ExitRequested` guard below lets it through.
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![start_fuzz, stop_fuzz, send_once, run_flow, run_flow_collect, stop_flow])
-        .run(tauri::generate_context!())
-        .expect("error while running trident");
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            console::init(app.handle().clone());
+            // Windows/Linux pass "open with" files as arguments.
+            queue_open(app.handle(), std::env::args().skip(1).collect());
+            Ok(())
+        })
+        // Closing the window or ⌘Q asks the UI first (it may hold unsaved requests).
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.emit("close-requested", ());
+            }
+        })
+        .invoke_handler(tauri::generate_handler![quit_app, take_opened_files, read_text_file, write_text_file, start_fuzz, stop_fuzz, send_once, run_flow, run_flow_collect, stop_flow,
+            console::console_list,
+            console::console_get,
+            console::console_children,
+            console::console_clear,
+            console::console_log
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building trident")
+        .run(|app, event| {
+            // macOS delivers double-clicked / "Open With" files as an event.
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            if let RunEvent::Opened { urls } = &event {
+                queue_open(app, urls.iter().filter_map(|u| u.to_file_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect());
+            }
+            if let RunEvent::ExitRequested { code: None, api, .. } = &event {
+                api.prevent_exit();
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.emit("close-requested", ());
+                }
+            }
+        });
 }

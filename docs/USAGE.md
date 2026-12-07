@@ -8,7 +8,12 @@ This guide walks through the main workflows. For installation, see the [README](
 
 ## 1. Requests
 
-Every request in the sidebar is saved automatically.
+### Saving
+- **New requests are drafts.** Click **+** (or **GQL**) next to *Collections*. The request shows under **Unsaved** at the top of the sidebar.
+- **Save** with the save icon at the top right or ⌘S. A draft goes into the **Default** collection. To save it somewhere else, use **Save to…** next to the title, or drag it onto a collection in the sidebar.
+- **Edits to a saved request** aren't kept until you save again. Until then the request has an orange dot in the sidebar and the save icon is lit. The ↺ icon throws the edits away.
+- **Quitting** with unsaved drafts or edits asks first: **Save all** (drafts go to Default), **Discard**, or **Cancel**. Untouched new requests are simply dropped.
+- **Copy to…** next to a saved request's title saves a copy into another collection.
 
 - **Method and URL** are in the bar at the top. Press **Enter** in the URL or **Send** (⌘↵) to send once.
 - **Params** are appended to the URL, with values URL-encoded.
@@ -77,7 +82,7 @@ The Fuzz button shows the request count before you start. Use **Max requests per
 
 ## 4. Sessions (identities)
 
-Sessions hold the credentials a request is sent with. Open **Sessions** in the sidebar and click **+**.
+Sessions hold the credentials a request is sent with. Open **Settings** (the gear icon, or <kbd>⌘,</kbd>), go to the **Sessions** tab and click **New session**. You can also choose **Manage sessions…** at the bottom of the session menu next to a request's title.
 
 ### Token types
 
@@ -113,7 +118,7 @@ Example: a session `alice` with variable `userId = 1042`, and the URL `https://a
 
 ### Using sessions
 
-- **Per request:** choose a session in the menu at the top right of the request. Send and fuzzing use it.
+- **Per request:** choose a session in the menu next to the request's title. Send and fuzzing use it.
 - **Run as several:** in the Fuzz tab under **Run as**, select sessions (and **anonymous**). Every payload is sent once per selected session, side by side.
 
 ### Grabbing tokens from responses
@@ -130,13 +135,20 @@ A typical flow is to send your login request, click **To session**, then fuzz as
 
 ## 5. Flows: chaining requests
 
-A flow is a canvas of request nodes joined by wires. A wire takes a value from one response and puts it into a later request. Open **Flows** in the sidebar and click **+**, or start from a template.
+A flow is a canvas of request nodes joined by wires. A wire takes a value from one response and puts it into a later request. Click the flow icon next to *Collections* in the sidebar, then add steps or start from a template. Like requests, a new flow is an unsaved draft until you save it (⌘S, or **Save to…** in the canvas toolbar).
+
+### Steps own their requests
+Each step has **its own copy** of its request. When you add a saved request from a collection, the flow copies it. Editing a step never changes the original, and editing the original never changes the step.
+
+- Step requests don't show in the sidebar. To turn one into a normal saved request, use **Save as request in…** in the step inspector or **Save as request** in the request editor.
+- **Saving the flow saves its steps too.** Editing a step (in the inspector or the full editor) marks the flow as unsaved.
+- **Move to…** in the canvas toolbar moves a saved flow to another collection.
 
 ### Adding and removing steps
-- **Drag** a request from the sidebar onto the canvas.
+- **Drag** a request from the sidebar onto the canvas. The step gets a copy of it.
 - **Double-click** empty canvas, or press **Add request**, to search your requests, create a new REST or GraphQL one, or **paste a cURL** (DevTools → Copy as cURL).
 - **Drag a wire into empty space** to pick the next request. It's connected automatically.
-- **Remove** a step or wire by selecting it and pressing Delete, or with the trash button in the inspector. The saved request itself isn't deleted.
+- **Remove** a step or wire by selecting it and pressing Delete, or with the trash button in the inspector. Its copy of the request goes when you save the flow.
 - **Disable** a step with the switch in the inspector to skip it without removing it.
 - ⌘D duplicates the selected step. ⌘Z / ⇧⌘Z undo and redo. **Auto-layout** arranges steps left to right.
 
@@ -176,12 +188,14 @@ Each wire can add a **prefix** or **suffix** and **URL** or **Base64** encoding.
 
 ## 6. Collections
 
-Collections group requests and flows so you can re-run them together. Open **Collections** in the sidebar and click **+**.
+Collections are where saved requests and flows live, and they let you re-run them together. There's always a **Default** collection, which is where Save puts new requests and flows. Click the collection icon next to *Collections* in the sidebar to make another. Click a collection's name to open its runner, or the arrow to show or hide what's in it.
 
 ### Adding items
-- Drag a request or flow from the sidebar onto the collection page, or onto the collection's name in the sidebar.
-- Or press **Add** on the collection page and search.
-- Items are links: editing the request or flow updates it in every collection. Removing an item (×) never deletes the request or flow.
+- Each request and flow belongs to exactly one collection.
+- Dragging a request or flow onto a collection in the sidebar moves it there, or saves it there if it's a draft.
+- **Add** on the collection page, or dragging onto that page, copies a request in from another collection. A flow is moved in.
+- Removing a row (×) deletes its request or flow, after asking, unless another row runs the same item.
+- **Deleting a collection** deletes everything in it, after asking. Empty collections go without asking. Default can't be deleted, only emptied.
 - Drag rows by the ⋮⋮ handle to reorder them. The switch on each row includes or skips it in **Run collection**.
 
 ### Running
@@ -255,6 +269,66 @@ Start slow, and raise the rate only as far as the target and your rules of engag
 
 ---
 
-## 10. Where data lives
+## 10. Console: monitoring and logs
 
-Everything (requests, sessions and their tokens, settings) is kept in the app's local storage on your machine. Nothing is sent anywhere except the requests you fire. To wipe it, delete the app's data directory or remove the sessions in the UI.
+The console is a live log of everything Trident sends, with a monitor on top. Open it with **⌘J** (Ctrl J) or the terminal icon at the top right. While it's closed, that icon shows a red count of new errors.
+
+<img src="images/console.png" alt="The console showing requests, a collection run, a flow run and a live fuzz run" width="900" />
+
+### What shows up
+
+| Source | How it appears |
+|---|---|
+| **Send** (and GraphQL schema fetch) | one row per request, badged REST or GQL |
+| **Fuzz** | one row for the whole run, with live progress (sent / total) and an error count. Individual results stay in the Fuzz results tab |
+| **Flows** | one group per run. Expand it to see each step's request, the values it **used** from earlier steps, and the values it **extracted** |
+| **Collections** | one row per request item, badged COLL. A failed check adds a red line saying why. Flow items appear as groups |
+
+Each row shows the time, the status, the method and URL, where it came from, and a duration bar on a shared scale, so slow calls stand out. Requests that failed or returned a 5xx get a red left edge.
+
+### Monitoring strip
+
+Along the top: requests per second with a 40-second sparkline, p50 and p95 latency, the error rate (5xx and network failures), and the mix of status classes. The numbers cover everything since the console was last cleared.
+
+### Inspecting an entry
+
+Click a row to see its summary on the right:
+
+- status, method, URL, time, size, the session it was sent as, and where it came from
+- a timing bar split into **waiting (TTFB)** and **download**
+- tabs for the **Response**, the exact **Request** that went out (after variables and session auth were applied), the response **Headers**, and a ready-to-paste **cURL**
+- **Replay** (send it again exactly as it went out), **Copy cURL** and **Copy body**
+
+For a fuzz or flow group, the summary shows how many requests were sent and the 2xx, 4xx and 5xx counts. For a flow it also lists each step; click a step to jump to it.
+
+<img src="images/console-flow.png" alt="A flow run expanded in the console, showing each step and the token passed between them" width="900" />
+
+### Open: back to where it came from
+
+Every entry has an **Open** button (or press Enter, or double-click the row). It takes you to the view the entry came from, in the state it was in:
+
+- **Request:** opens it in the request editor with that response in the Response tab. If you've since deleted the request, it's restored from the copy the console kept.
+- **Flow run or step:** opens the flow canvas with that run's results on each node, and selects the step.
+- **Collection item:** opens the collection and expands that item in the run report.
+- **Fuzz run:** opens the request on its Fuzz results tab.
+
+<img src="images/console-open-flow.png" alt="Open on a flow step brings up the flow canvas with the step selected and its result shown" width="900" />
+
+Fuzz results and collection reports are kept for the latest run only. Opening an older one shows that run's view with a note that newer results replaced it.
+
+### Filtering and keys
+
+- Type in the filter box to match names, URLs or status codes.
+- Source chips (Requests, Flows, Collections, Fuzz) and status chips (2xx, 4xx, 5xx, errors) can be combined.
+- **J / K** or the arrow keys move through rows, **Enter** opens, **/** focuses the filter, **Esc** closes the console.
+- Drag the top edge to resize. **Pause** freezes the list while traffic keeps being recorded. **Clear** empties it.
+
+### Limits
+
+The console keeps the last 3,000 entries in memory, and response bodies are cut at 1 MB. Nothing is written to disk, so the history goes away when you quit. Flow lines show the actual values passed between steps, tokens included, so keep that in mind when screen-sharing.
+
+---
+
+## 11. Where data lives
+
+Everything you save (collections, requests, flows, sessions and their tokens, settings) is kept in the app's local storage on your machine. Unsaved drafts and edits live only until you quit. The first launch after the update to collections-first saving converts your old data and keeps a copy of it under `trident.backup.v1`. Nothing is sent anywhere except the requests you fire. To wipe it, delete the app's data directory or remove the sessions in the UI.
